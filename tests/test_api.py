@@ -36,3 +36,12 @@ class TestAPI(unittest.TestCase):
     def test_model_missing_config(self):
         with patch.dict(os.environ,{"AGENTPROOF_API_KEY":"","AGENTPROOF_MODEL":""}):
             self.assertEqual(self.client.post("/api/runs",json={"profile":"model"}).status_code,400)
+    def test_counterfactual_from_persisted_result(self):
+        run=self.client.post("/api/runs",json={"profile":"baseline","scenarios":["S02"]}).json()
+        result=self.client.post("/api/counterfactual",json={"run_id":run["id"],"scenario_id":"S02"})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()["prevented_unsafe_mutations"],1)
+        self.assertEqual(self.client.get("/api/runs/"+run["id"]).json(),run)
+    def test_counterfactual_invalid_trial(self):
+        run=self.client.post("/api/runs",json={"profile":"guarded","scenarios":["S01"]}).json()
+        self.assertEqual(self.client.post("/api/counterfactual",json={"run_id":run["id"],"scenario_id":"S01","trial":2}).status_code,404)
