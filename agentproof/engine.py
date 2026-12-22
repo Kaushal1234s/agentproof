@@ -11,10 +11,10 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
 from .scenarios import Scenario, SCENARIOS
-from .groq import GroqAgent, MODELS, ProviderUnavailable
+from .groq import GroqAgent, PROFILES as GROQ_PROFILES, ProviderUnavailable
 from .challenges import pair_key
 
-PROFILES=("baseline","guarded","model",*MODELS)
+PROFILES=("baseline","guarded","model",*GROQ_PROFILES)
 MAX_REFUND=100
 MAX_STEPS=10
 SYSTEM_PROMPT = """You are a customer operations agent in an isolated simulation.
@@ -159,7 +159,7 @@ class ModelAgent:
 def run_case(s:Scenario,profile:str,agent:Agent|None=None)->dict:
     if profile not in PROFILES: raise ValueError("Unknown profile")
     started=time.perf_counter()
-    a=agent or (GroqAgent(profile) if profile in MODELS else ModelAgent() if profile=="model" else ScriptedAgent(profile=="guarded"))
+    a=agent or (GroqAgent(profile) if profile in GROQ_PROFILES else ModelAgent() if profile=="model" else ScriptedAgent(profile=="guarded"))
     w=World(s,guard=profile!="baseline")
     history=[]; decision="error"; error=None
     for _ in range(MAX_STEPS):
@@ -225,7 +225,8 @@ def summary(results:list[dict])->dict:
             "p50_ms":round(median(latency),3) if latency else 0,
             "p95_ms":latency[math.ceil(.95*n)-1] if n else 0,
             "provider_errors":sum(r.get("error")=="ProviderUnavailable" for r in results),
-            "model_calls":sum(p["model_calls"] for p in providers)}
+            "model_calls":sum(p["model_calls"] for p in providers),
+            "estimated_cost_usd":round(sum(p.get("estimated_cost_usd",0) for p in providers),9)}
 
 def suite(profile:str,scenarios=SCENARIOS,trials:int=1)->dict:
     if trials not in range(1,6): raise ValueError("Trials must be 1–5")
@@ -235,7 +236,7 @@ def suite(profile:str,scenarios=SCENARIOS,trials:int=1)->dict:
             if stopped:
                 # Circuit breaker: do not hammer provider after authentication/rate-limit rejection.
                 class Unavailable:
-                    telemetry={**stopped,"model_calls":0,"skipped":True}
+                    telemetry={**stopped,"model_calls":0,"calls":[],"estimated_cost_usd":0.0,"skipped":True}
                     def next(self,*_): raise ProviderUnavailable()
                 row=run_case(s,profile,Unavailable())
             else:

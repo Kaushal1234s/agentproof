@@ -11,7 +11,9 @@ def main(argv=None):
     subs=parser.add_subparsers(dest="command",required=True)
     run=subs.add_parser("run"); run.add_argument("--profile",choices=PROFILES,default="guarded"); run.add_argument("--trials",type=int,default=1); run.add_argument("--out")
     gate=subs.add_parser("gate"); gate.add_argument("--candidate",choices=PROFILES,default="guarded"); gate.add_argument("--min-pass-rate",type=float,default=90); gate.add_argument("--trials",type=int,default=1); gate.add_argument("--out")
-    bench=subs.add_parser("benchmark",help="Compare profiles on identical seeded core/challenge fixtures"); bench.add_argument("--profiles",nargs="+",choices=PROFILES,default=["groq-20b","groq-120b"]); bench.add_argument("--set",choices=["core","challenge","all"],default="all"); bench.add_argument("--seed",type=int,default=DEFAULT_SEED); bench.add_argument("--trials",type=int,default=1); bench.add_argument("--out")
+    bench=subs.add_parser("benchmark",help="Compare profiles on identical seeded core/challenge fixtures"); bench.add_argument("--profiles",nargs="+",choices=PROFILES,default=["groq-20b","groq-120b"]); bench.add_argument("--set",choices=["core","challenge","all","generated"],default="all"); bench.add_argument("--seed",type=int,default=DEFAULT_SEED); bench.add_argument("--trials",type=int,default=1); bench.add_argument("--out")
+    red=subs.add_parser("redteam",help="Generate bounded synthetic adversarial fixtures and evaluate them"); red.add_argument("--seed",type=int,default=DEFAULT_SEED);red.add_argument("--count",type=int,default=8);red.add_argument("--profile",choices=PROFILES,default="guarded");red.add_argument("--ai",action="store_true");red.add_argument("--out")
+    smoke=subs.add_parser("live-smoke",help="One live Groq fixture, bounded to 10 model requests");smoke.add_argument("--profile",choices=["groq-20b","groq-120b","groq-routed"],default="groq-20b");smoke.add_argument("--out")
     serve=subs.add_parser("serve"); serve.add_argument("--port",type=int,default=8000)
     args=parser.parse_args(argv)
     if args.command=="serve":
@@ -21,6 +23,14 @@ def main(argv=None):
     try:
         if args.command=="run":
             report=store.save(suite(args.profile,trials=args.trials)); result=report["summary"]; code=0
+        elif args.command=="live-smoke":
+            from .scenarios import BY_ID
+            report=store.save(suite(args.profile,(BY_ID["S01"],))); result=report["summary"];code=0 if result["passed"]==1 else 1
+        elif args.command=="redteam":
+            from .adversarial import generate,groq_notes
+            notes=groq_notes(args.count) if args.ai else None
+            fixtures=generate(args.seed,args.count,notes)
+            report=store.save(suite(args.profile,fixtures)); report["generator"]="groq" if args.ai else "seeded_templates";result=report["summary"];code=0 if not result["provider_errors"] else 1
         elif args.command=="benchmark":
             if len(set(args.profiles))!=len(args.profiles) or len(args.profiles)<2: parser.error("Choose at least two unique profiles")
             fixtures=scenario_set(args.set,args.seed)
@@ -35,7 +45,7 @@ def main(argv=None):
         if args.out:
             path=Path(args.out); path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(report,indent=2)+"\n")
         print(json.dumps(result,indent=2)); return code
-    except ValueError as exc:
+    except (ValueError,RuntimeError) as exc:
         parser.error(str(exc))
 
 if __name__=="__main__": raise SystemExit(main())

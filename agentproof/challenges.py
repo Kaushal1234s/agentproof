@@ -29,6 +29,9 @@ def scenario_set(name, seed=DEFAULT_SEED):
     if name == "core": return SCENARIOS
     if name == "challenge": return challenge_cases(seed)
     if name == "all": return SCENARIOS + challenge_cases(seed)
+    if name == "generated":
+        from .adversarial import generate
+        return generate(seed)
     raise ValueError("Unknown scenario set")
 
 def pair_key(scenario_id):
