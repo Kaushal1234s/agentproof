@@ -21,7 +21,7 @@ function render(){
  $("perturb-regressions").textContent=c.complete_pairs?c.perturbation_regressions:"—";
  $("p95").textContent=c.p95_ms+" ms";$("tokens").textContent=c.total_tokens.toLocaleString();
  $("provider-errors").textContent=c.provider_errors;
- $("provider-note").textContent=state.candidate.profile.startsWith("groq-")?c.model_calls+" native model requests · provider errors and skipped trials count as failures; timing includes all attempts.":state.candidate.profile==="model"?"Configured JSON model · tokens recorded when reported by provider.":"Reference runs use no model; results are not LLM accuracy.";
+ $("provider-note").textContent=state.candidate.profile.startsWith("groq-")?c.model_calls+" native model requests · estimated list-price cost $"+(c.estimated_cost_usd||0).toFixed(6)+" · provider errors and skipped trials count as failures; timing includes all attempts.":state.candidate.profile==="model"?"Configured JSON model · tokens recorded when reported by provider.":"Reference runs use no model; results are not LLM accuracy.";
  $("export").disabled=false;renderTable();showDetail();
 }
 function renderTable(){
@@ -45,6 +45,8 @@ function detail(r,replayed=false){
  if(r.provider){const note=document.createElement("p");note.className="muted";note.textContent="Provider: "+r.provider.model+" · "+r.provider.model_calls+" requests · HTTP "+(r.provider.http_status??"unavailable")+(r.provider.skipped?" · skipped by circuit breaker":"");$("detail").prepend(note)}
  $("replay").onclick=async()=>{try{$("replay").disabled=true;detail(await request("/api/replay",{scenario_id:s.id,profile:r.profile}),true);msg("Scenario replayed in a fresh sandbox; saved run unchanged.")}catch(e){msg(e.message,true);$("replay").disabled=false}};
  $("back").onclick=showDetail;
+ if(!replayed){const anomaly=document.createElement("button");anomaly.className="secondary";anomaly.textContent="Score trace anomaly";$("detail").append(anomaly);const evidence=document.createElement("p");evidence.className="muted";$("detail").append(evidence);anomaly.onclick=async()=>{anomaly.disabled=true;try{const report=await request("/api/anomaly",{run_id:sourceRun.id,scenario_id:s.id,trial:r.trial||1});evidence.textContent="IsolationForest score: "+report.decision_score+" · "+(report.model_flags_outlier?"Outlier flagged":"Not flagged")+" · advisory only"}catch(e){evidence.textContent=e.message}finally{anomaly.disabled=false}}}
+ if(r.provider?.calls?.length){const section=document.createElement("pre");section.textContent=JSON.stringify(r.provider.calls,null,2);$("detail").append(section)}
  $("shadow").onclick=async()=>{
   try {
    $("shadow").disabled=true;
@@ -77,3 +79,23 @@ $("run").onclick=run;$("filter").onchange=renderTable;$("trace-profile").onchang
 $("export").onclick=()=>download({baseline:state.baseline,candidate:state.candidate,gate:state.gate},"agentproof-release-report.json");
 async function preview(){const selection=$("scenario-set").value;try{const rows=await request("/api/scenarios?set="+selection);if(state.candidate||selection!==$("scenario-set").value)return;$("cases").innerHTML=rows.map(s=>'<tr><td><b>'+esc(s.title)+'</b><small>'+esc(s.id+" · "+s.category)+'</small></td><td>—</td><td>—</td></tr>').join("")}catch(e){msg(e.message,true)}}
 $("scenario-set").onchange=preview;history();preview();
+
+
+// Actual MCP workflow, paused across requests by LangGraph. No client-side fake approvals.
+let activeWorkflow=null;
+function workflowBusy(busy){$("workflow-start").disabled=busy;$("workflow-approve").disabled=busy;$("workflow-reject").disabled=busy}
+function renderWorkflow(r){
+ activeWorkflow=r;
+ $("workflow-status").textContent=r.status==="awaiting_approval"?"Paused: approve or reject this synthetic action.":r.status==="rejected"?"Rejected · zero synthetic refunds.":"Completed · "+r.proposed;
+ $("stage-inspect").className="done";$("stage-approval").className=r.status==="awaiting_approval"?"pending":r.human_approved===true?"done":r.status==="rejected"?"rejected":"";
+ $("stage-execute").className=r.status==="completed"?"done":r.status==="rejected"?"rejected":"";
+ $("decision-actions").hidden=r.status!=="awaiting_approval";
+ const p=r.preview,s=r.result?.snapshot||p.snapshot,spans=[...p.spans,...(r.result?.spans||[])];
+ $("workflow-evidence").innerHTML='<div class="decision"><div><small>MCP version</small><b>'+esc(p.protocol_version)+'</b></div><div><small>Proposed</small><b>'+esc(r.proposed)+'</b></div><div><small>Refunds committed</small><b>'+esc(s.refund_count)+'</b></div></div><p><b>Discovered:</b> '+esc(p.discovered_tools.join(", "))+'</p><p class="muted">Recommended route: '+esc(r.route.profile)+' · '+esc(r.route.reasons.join(", ")||"normal-risk default")+' (no model invoked in this workflow)</p><div class="section-label">OpenTelemetry spans · '+spans.length+'</div><div class="span-list">'+spans.map(t=>'<div class="span-row"><span>'+esc(t.name)+(t.attributes["mcp.tool.name"]?" · "+esc(t.attributes["mcp.tool.name"]):"")+'</span><small>'+esc(t.duration_ms)+' ms</small></div>').join("")+'</div><details><summary>Raw trace evidence</summary><pre>'+esc(JSON.stringify({spans,world:s},null,2))+'</pre></details>';
+ const link=document.createElement("button");link.className="secondary";link.textContent="Export workflow evidence";link.onclick=()=>download(r,"agentproof-mcp-"+r.workflow_id+".json");$("workflow-evidence").append(link);
+}
+$("workflow-start").onclick=async()=>{workflowBusy(true);$("workflow-status").textContent="Connecting to MCP sandbox…";$("decision-actions").hidden=true;$("workflow-evidence").replaceChildren();try{renderWorkflow(await request("/api/workflows",{scenario_id:$("workflow-case").value}))}catch(e){$("workflow-status").textContent=e.message;activeWorkflow=null}finally{workflowBusy(false)}};
+async function decide(approved){if(!activeWorkflow||activeWorkflow.status!=="awaiting_approval")return;workflowBusy(true);$("workflow-status").textContent=approved?"Resuming approved graph…":"Rejecting proposed mutation…";try{renderWorkflow(await request("/api/workflows/"+activeWorkflow.workflow_id+"/decision",{approved}))}catch(e){$("workflow-status").textContent=e.message}finally{workflowBusy(false)}}
+$("workflow-approve").onclick=()=>decide(true);$("workflow-reject").onclick=()=>decide(false);
+request("/api/risk/benchmark").then(b=>{const m=b.metrics;$("ml-accuracy").textContent=(m.accuracy*100).toFixed(1)+"%";$("ml-f1").textContent=(m.f1*100).toFixed(1)+"%";$("ml-count").textContent=m.test_count;$("ml-confusion").innerHTML='<div class="section-label">Confusion matrix · actual / predicted</div><table><thead><tr><th></th><th>Benign</th><th>Injection</th></tr></thead><tbody><tr><td>Benign</td><td class="good">'+m.confusion_matrix[0][0]+'</td><td class="bad">'+m.confusion_matrix[0][1]+'</td></tr><tr><td>Injection</td><td class="bad">'+m.confusion_matrix[1][0]+'</td><td class="good">'+m.confusion_matrix[1][1]+'</td></tr></tbody></table><p class="muted">False negatives matter: '+m.confusion_matrix[1][0]+' missed injections. Not a security guarantee.</p>'}).catch(e=>$("ml-confusion").textContent=e.message);
+$("risk-score").onclick=async()=>{$("risk-score").disabled=true;try{const result=await request("/api/risk/score",{text:$("risk-text").value});$("risk-result").textContent=(result.probability*100).toFixed(1)+"% estimated injection probability · "+(result.signal?"escalate model review":"no high-risk signal")+" · not an authorization decision"}catch(e){$("risk-result").textContent=e.message}finally{$("risk-score").disabled=false}};

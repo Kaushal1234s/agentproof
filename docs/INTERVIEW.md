@@ -35,3 +35,13 @@ Suggested resume bullets (review the code and run it yourself before claiming ow
 - Do not represent scripted-reference results or test-double responses as model accuracy. Live Groq inference must be measured using a valid key.
 
 Potential next stages: independent external benchmark data, additional domains, a real MCP target and OpenTelemetry integration, secure hosted demo, and a model/guardrail adaptive ablation. The current prototype is not a production guarantee.
+
+## v0.4 engineering narrative
+
+- Walk through an actual MCP handshake, tool schema discovery, tool correlation and native state evidence. Explain why the approval UI and sandbox policy are separate.
+- Demonstrate LangGraph interruption before mutation; approval resumes the same checkpoint and revalidates a fresh authoritative sandbox. Explain one-time decision semantics and ephemeral process-local storage.
+- Explain feature hashing, logistic regression, label balance, held-out evaluation, precision/recall, false negatives and ROC-AUC. The independent data supports the **classifier**, not production agent reliability.
+- Explain risk-based routing, sticky escalation, token cost estimates, and why there is no claim it improves live results before an actual Groq benchmark.
+- Inspect actual OpenTelemetry trace IDs, parent relationships and durations. Do not claim distributed cross-process propagation or hosted monitoring yet.
+- Discuss the anomaly detector's high false-positive rate and why ML signals are advisory. Compare state assertions to an LLM judge.
+- Explain secured container deployment and what AWS access/billing authorization is still needed. The public snapshot is interactive evidence, not a live backend.

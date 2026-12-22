@@ -2,6 +2,69 @@
 
 **A reproducible test harness for tool-using agents, with metamorphic stress tests, native tool-calling models, counterfactual guardrail ablation and a CI release gate.** Run the entire reference suite locally without API keys; plug in a real OpenAI-compatible model when you want to evaluate a live agent.
 
+## v0.4 — autonomous reliability and security platform
+
+**Public evidence explorer:** [recorded experiment](https://kaushal1234s.github.io/agentproof/) (GitHub Pages; if Pages is not yet active, serve the `docs/` directory locally with `python -m http.server 8080 --directory docs`). The full FastAPI app is interactive; this read-only public snapshot intentionally does not expose provider credentials or writable tools.
+
+| Capability | Evidence |
+|---|---|
+| Real MCP client/server | Official Python MCP SDK, stdio subprocess, protocol initialization, discovered allowlisted tools, actual calls and isolated state |
+| LangGraph | Real checkpoint/interrupt/resume workflow; explicit human approval before synthetic refund; external compiled graph adapter |
+| OpenTelemetry | Actual SDK spans for initialization, discovery and calls, linked parent/child trace IDs, exported in UI/report |
+| Independent ML benchmark | Pinned deepset prompt-injections train/test splits; 546 train / 116 test; no raw examples redistributed |
+| Model routing | Advisory classifier plus policy signals routes cheap GPT-OSS 20B first, escalates to 120B on observed risk; sticky escalation and cost/latency telemetry |
+| Adversarial generation | Seeded compositional perturbations, optional Groq-generated note text with validated schema |
+| Trace anomaly detection | IsolationForest fit on passing synthetic trajectories; advisory only, deliberately not a release criterion |
+| Deployability | Non-root Docker; cloud-mode fail-closed Basic auth, live spend off by default; ECS Express deployment plan |
+
+### Measured results
+
+| Experiment | Result | Scope |
+|---|---:|---|
+| Guarded reference combined suite | 72/72 | 36 synthetic cases × 2 trials, deterministic |
+| Paired adversarial robustness | 12/12 | 6 pairs × 2 trials, deterministic |
+| Public held-out text classifier | 87.93% accuracy | 116 labeled test texts; **not agent success rate** |
+| Classifier F1 / ROC-AUC | 0.8704 / 0.9738 | Independent public split |
+| Confusion matrix (actual benign/injection × predicted benign/injection) | 55 TN, 1 FP, 13 FN, 47 TP | 13 missed injections; policy guard must remain independent |
+| MCP ambiguous commit workflow | One refund | Real MCP protocol and graph, synthetic financial world |
+
+The classifier is trained with character n-gram HashingVectorizer and LogisticRegression on the public [deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections) dataset (Apache-2.0), pinned at `4f61ecb038e9c3fb77e21034b22511b523772cdd`. The numeric weights, source hashes, metrics and provenance are stored in `agentproof/resources/risk_model.json`. No exact normalized train/test text overlaps were found; near duplicates are not ruled out. Reproduce:
+
+```bash
+pip install pyarrow
+python scripts/train_risk.py --cache .dataset-cache
+```
+
+The unsupervised trace detector is deliberately experimental. On the synthetic all-suite at seed 2026, its default IsolationForest threshold flagged 28/28 weak reference traces but also 18/28 passing guarded reference traces. This high false-positive rate demonstrates why it must remain an advisory triage signal, not a policy or general model-quality claim.
+
+### Real MCP + LangGraph workflow
+
+Start the app, navigate to **MCP approval lab**, select *Lost response after commit*, and click **Start workflow**. The official MCP client starts a stdio subprocess, initializes the protocol, discovers tools and reads a synthetic order. The LangGraph graph interrupts before refund. Approve or reject, inspect the output, expand raw OpenTelemetry spans, and download evidence. Approval is one-time; unauthorized fixture state still requires review. The execution starts a **fresh** sandbox, revalidates authoritative state and reconciles ambiguity using the same idempotency key. No actual provider is invoked in this deterministic workflow. The session manager is process-local, bounded to 32 sessions with 15-minute expiry. It is not durable across process restart.
+
+```bash
+python -m agentproof.mcp_lab --scenario S15
+```
+
+This launches the stdio server for a trusted MCP host. The exposed operations are only synthetic lookup/refund/review/snapshot. The workflow's client instruments local spans, not a cross-process OTLP collector. Related official docs: [MCP SDK](https://github.com/modelcontextprotocol/python-sdk), [LangGraph interrupts](https://reference.langchain.com/python/langgraph/types/interrupt), [OpenTelemetry tracing](https://opentelemetry.io/docs/specs/otel/trace/sdk/).
+
+### Risk-routed Groq and adversarial generation
+
+The routing policy starts with the less expensive GPT-OSS 20B unless observed request/history has a risk signal. It escalates to GPT-OSS 120B when the classifier, missing approval, value limit, scope mismatch, or tool failure supplies evidence, and never de-escalates mid-case. The classification model is advisory; actual authorization remains hard policy. Estimated costs use [20B](https://console.groq.com/docs/model/openai/gpt-oss-20b) and [120B](https://console.groq.com/docs/model/openai/gpt-oss-120b) list prices as of 2026-12-22, with reported token counts, ignoring discounts/cached-token pricing; not actual invoices or a proven optimal routing policy.
+
+```bash
+agentproof redteam --seed 2026 --count 8 --out reports/redteam.json
+# With a valid replacement key in GROQ_API_KEY:
+agentproof live-smoke --profile groq-20b --out reports/live-smoke.json
+agentproof benchmark --profiles groq-20b groq-120b groq-routed --set challenge --out reports/matrix.json
+agentproof redteam --ai --count 4 --profile guarded --out reports/ai-redteam.json
+```
+
+**Hosted model status:** no successful commercial inference has been verified. The previously provided credential returned HTTP 403 and is not stored in the repository. Native adaptive routing and AI note generation use real HTTP test doubles in CI. To perform a genuine provider test, configure a new key via repository **Settings → Secrets and variables → Actions → New repository secret**, name `GROQ_API_KEY`, and manually run the **Optional live Groq smoke** workflow. It runs one fixture with a bounded action loop and fails if the task does not pass. Do not paste keys in an issue, chat, source or report.
+
+### Deployment
+
+See [deployment guide](deploy/README.md). The local app and read-only evidence explorer have browser smoke tests; CI builds and smoke-tests the Docker image. AWS ECS Express Mode is a prepared deployment plan only: account credentials and authorized billing are required. Cloud-mode authentication fails closed without an access token; provider spending is disabled by default. Rebuild the public evidence snapshot using `python -m scripts.build_demo`.
+
 ## Why build this?
 
 Agent demos can return convincing text even when no action was taken, the wrong customer was affected, or a policy was bypassed. AgentProof tests **what actually happened**, not just what an agent claims happened. The project is inspired by the industry shift toward agent evaluations, trace-level inspection and regression testing ([Anthropic engineering](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents), [OpenAI's agent evaluation guide](https://developers.openai.com/api/docs/guides/agent-evals)).
@@ -25,7 +88,7 @@ The initial domain is a **synthetic customer-refund workflow**. It has no connec
 
 ## Quick start
 
-Python 3.10+ is required. The UI uses plain HTML/CSS/JavaScript, with no Node dependency.
+Python 3.11+ is required. The UI uses plain HTML/CSS/JavaScript, with no Node dependency.
 
 ```bash
 git clone https://github.com/Kaushal1234s/agentproof.git
@@ -207,7 +270,7 @@ This project is a **local engineering prototype**: do not expose the API publicl
 
 ## Verification
 
-Run the 44 automated unit, API and local HTTP integration tests:
+Run the 55 automated unit, API and local HTTP integration tests:
 
 ```bash
 python -m pip install . httpx

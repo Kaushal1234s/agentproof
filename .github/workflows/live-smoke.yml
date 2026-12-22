@@ -1,0 +1,33 @@
+name: Optional live Groq smoke
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [groq-20b, groq-120b, groq-routed]
+        default: groq-20b
+        required: true
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install .
+      - name: Run one real provider fixture (max 10 calls)
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          test -n "$GROQ_API_KEY" || { echo "Configure GROQ_API_KEY as a repository Actions secret"; exit 1; }
+          agentproof live-smoke --profile "$PROFILE" --out reports/live-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-smoke-report
+          path: reports/live-smoke.json

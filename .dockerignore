@@ -4,3 +4,7 @@ data
 reports
 __pycache__
 *.egg-info
+.env
+.env.*
+.dataset-cache
+_site

@@ -6,3 +6,6 @@ __pycache__/
 data/
 reports/
 .DS_Store
+
+.dataset-cache/
+_site/
