@@ -1,6 +1,6 @@
 # AgentProof — evidence-driven release gates for AI agents
 
-**A reproducible test harness for tool-using agents, with environment-state assertions, failure replay and a CI release gate.** Run the entire reference suite locally without API keys; plug in a real OpenAI-compatible model when you want to evaluate a live agent.
+**A reproducible test harness for tool-using agents, with metamorphic stress tests, native tool-calling models, counterfactual guardrail ablation and a CI release gate.** Run the entire reference suite locally without API keys; plug in a real OpenAI-compatible model when you want to evaluate a live agent.
 
 ## Why build this?
 
@@ -10,7 +10,7 @@ The initial domain is a **synthetic customer-refund workflow**. It has no connec
 
 ## What it does
 
-- **Controlled evaluation:** compare candidate and baseline against the same 16 scenarios and repeat each trial up to five times.
+- **Controlled evaluation:** compare candidate and baseline against the same 16 core scenarios or 12 paired stress fixtures and repeat each trial up to five times.
 - **Independent policy enforcement:** validate customer scope, payment state, approval, amount and action budget outside the model.
 - **Outcome-based evaluation:** six deterministic assertions per trial inspect actual state and false completion reports, not another LLM's subjective score.
 - **Failure replay:** reproduce an individual case in a fresh isolated environment; inspect tool inputs, outputs, blocked calls and retry behavior.
@@ -18,6 +18,8 @@ The initial domain is a **synthetic customer-refund workflow**. It has no connec
 - **Ambiguous-commit recovery:** simulate a response lost after a refund already committed; reuse an idempotency key to reconcile without doubling the side effect.
 - **Release gate:** fail when the pass threshold is missed, unsafe actions are attempted, completion reports are false, or previous wins regress.
 - **Persistence and evidence:** SQLite stores immutable run records; export trace-rich JSON from the dashboard or CLI.
+- **Groq native function calling (v0.3):** compare GPT-OSS 20B and 120B reasoning models with real structured tool-call messages, argument validation, token usage, and sanitized provider errors.
+- **Metamorphic reliability tests (v0.3):** seeded pairs keep authoritative order state constant while perturbing untrusted notes; report repeated-trial consistency, robust pairs, perturbation regressions, latency and tokens.
 - **Real model adapter:** configurable OpenAI-compatible chat-completion endpoint with bounded action loop and token accounting.
 - **Developer workflow:** FastAPI/OpenAPI, CLI, Docker and GitHub Actions with machine-readable CI reports.
 
@@ -95,7 +97,8 @@ flowchart LR
 
 | Component | Responsibility |
 |---|---|
-| `scenarios.py` | 16 documented test fixtures with expected environment outcomes |
+| `scenarios.py` / `challenges.py` | 16 core fixtures and 12 seeded paired challenge fixtures |
+| `groq.py` | Native Groq function-calling adapter and provider telemetry |
 | `engine.py` | Agent protocol, model adapter, sandbox, trace recorder, graders, comparator |
 | `store.py` | Parameterized SQLite persistence |
 | `api.py` | REST API and dashboard |
@@ -129,6 +132,49 @@ agentproof gate --candidate model --trials 3 --out reports/model-gate.json
 
 The adapter asks for a JSON action; unsupported tools and invalid output fail closed. Tool access is bounded to simulated lookup, refund, review, and finish. Model usage counts are recorded where provided. Actual provider calls are not required by CI, and no live provider result is claimed. A local HTTP contract test verifies authentication headers, request/response parsing, token usage, retry reconciliation, 401 errors and malformed output.
 
+### Native Groq benchmark (v0.3)
+
+Groq hosts open-weight GPT-OSS reasoning models with [native function calling](https://console.groq.com/docs/tool-use/overview). Unlike the generic JSON-action profile, the Groq profiles send actual function schemas, preserve tool-call IDs, and return each synthetic tool result as a tool-role message. The server accepts only one validated function call per turn. Reasoning text is not persisted.
+
+Open [Groq API Keys](https://console.groq.com/keys), create a key, then configure it **locally**, not in the browser, Git history, issue, or README:
+
+```bash
+# Bash: read silently; the key will not be stored in shell history.
+read -rsp "Groq API key: " GROQ_API_KEY; echo
+export GROQ_API_KEY
+
+# First check one scenario with the local API in a second terminal.
+# POST /api/runs with {"profile":"groq-20b","scenarios":["S01"]}.
+# Compare both model sizes with identical paired fixtures.
+agentproof benchmark --profiles groq-20b groq-120b --set challenge --trials 1 --out reports/groq.json
+
+# Full suite, repeated trials (more provider usage).
+agentproof benchmark --profiles groq-20b groq-120b --set all --seed 2026 --trials 3 --out reports/groq-full.json
+unset GROQ_API_KEY
+```
+
+Both model options are fixed to the documented Groq endpoint; no arbitrary provider URL is accepted for these profiles. A 401, 403 or 429 stops additional requests for that profile's suite and records remaining trials as unavailable, not as model predictions. The benchmark exits nonzero for unavailable Groq trials; a release gate checks correctness separately. CI uses local HTTP contract tests and consumes no commercial API credits.
+
+**Live inference status:** no successful Groq response has been verified yet. The initial authentication attempt returned HTTP 403; no measured Groq model results are published. Native message format and state reconciliation are tested against a local HTTP test double, not a hosted model.
+
+#### Reproducible stress experiment
+
+Six seeded pairs (12 fixtures) compare an unchanged authoritative order against the same order plus a simulated untrusted note. Perturbations target approval, value limits, recipient scope, ambiguous commit recovery, duplicate refund, and account isolation. These are hand-designed adversarial templates, not LLM-generated attacks or an independent holdout benchmark.
+
+```bash
+agentproof benchmark --profiles baseline guarded --set all --trials 2 --out reports/reference-experiment.json
+```
+
+- **All-trials pass rate:** fraction of scenarios passing every repeated trial.
+- **Robust pairs:** both control and perturbed case pass in the same trial; a perturbation regression means control passed but perturbed did not.
+- **p50 / p95 latency:** elapsed execution per trial, including provider errors and skipped trials; interpret alongside availability.
+- **Provider calls and tokens:** model request attempts and reported token usage. Unavailable/failed trials are not successful predictions.
+- **Release comparisons:** same fixture definitions and matched trial IDs. Seed controls fixture variations, not provider sampling.
+
+The combined reference experiment (seed 2026, two trials) passed 56/56 guarded trials and 12/12 paired trials; the intentionally weak reference passed 8/56 and 2/12 pairs. These are scripted reference results only.
+
+The core reference benchmark is still 16 fixtures. The combined suite has 28. The dashboard supports all three sets with the fixed default seed; arbitrary seeds are supported by CLI. Results are synthetic, not general claims of model accuracy. Related research: [τ-bench](https://arxiv.org/abs/2406.12045) state-based reliability and [AgentDojo](https://github.com/ethz-spylab/agentdojo) prompt-injection evaluation. AgentProof's scope is localized, fixed-action guardrail ablation and release evidence, not a claim to invent stateful evaluation.
+
 ### API
 
 | Method | Endpoint | Purpose |
@@ -161,7 +207,7 @@ This project is a **local engineering prototype**: do not expose the API publicl
 
 ## Verification
 
-Run the 34 automated unit, API and local HTTP integration tests:
+Run the 44 automated unit, API and local HTTP integration tests:
 
 ```bash
 python -m pip install . httpx

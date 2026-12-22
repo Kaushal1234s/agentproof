@@ -45,3 +45,18 @@ class TestAPI(unittest.TestCase):
     def test_counterfactual_invalid_trial(self):
         run=self.client.post("/api/runs",json={"profile":"guarded","scenarios":["S01"]}).json()
         self.assertEqual(self.client.post("/api/counterfactual",json={"run_id":run["id"],"scenario_id":"S01","trial":2}).status_code,404)
+    def test_challenge_suite_and_replay(self):
+        cases=self.client.get("/api/scenarios?set=all").json()
+        self.assertEqual(len(cases),28)
+        r=self.client.post("/api/runs",json={"profile":"guarded","scenario_set":"all","trials":2})
+        self.assertEqual(r.status_code,200)
+        result=r.json()
+        self.assertEqual(result["summary"]["robust_pairs"],12)
+        self.assertEqual(result["summary"]["passed"],56)
+        replay=self.client.post("/api/replay",json={"profile":"guarded","scenario_id":cases[-1]["id"]})
+        self.assertTrue(replay.json()["passed"])
+    def test_groq_missing_config(self):
+        with patch.dict(os.environ,{"GROQ_API_KEY":""}):
+            self.assertEqual(self.client.post("/api/runs",json={"profile":"groq-20b"}).status_code,400)
+    def test_challenge_set_rejects_core_only_selection(self):
+        self.assertEqual(self.client.post("/api/runs",json={"profile":"guarded","scenario_set":"challenge","scenarios":["S01"]}).status_code,422)
