@@ -4,16 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentproof-lab"
-version = "0.3.0"
+version = "0.4.0"
 description = "A reproducible release gate for tool-using AI agents."
-requires-python = ">=3.10"
-dependencies = ["fastapi>=0.110,<1", "uvicorn>=0.27,<1"]
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.110,<1", "uvicorn>=0.27,<1", "mcp>=1.29,<2", "langgraph>=1.3,<2", "scikit-learn>=1.7,<2", "opentelemetry-sdk>=1.40,<2"]
 
 [project.scripts]
 agentproof = "agentproof.cli:main"
 
 [tool.setuptools.package-data]
-agentproof = ["web/*"]
+agentproof = ["web/*", "resources/*.json"]
 
 [tool.setuptools.packages.find]
 include = ["agentproof*"]
