@@ -24,3 +24,14 @@ Suggested resume bullets (review the code and run it yourself before claiming ow
 - What does fixed-action shadow replay prove, and why is it different from adaptive live-model replay?
 - How would you evaluate a model with production-derived and consented fixture data?
 - How would you impose per-user rate limits, per-run cost limits, and durable approval?
+
+
+## v0.3: what to discuss in a technical interview
+
+- Why native function calling differs from JSON prompting: typed tools, correlation IDs and tool-role observations; output validation remains essential.
+- Control/perturbation design: only the untrusted note changes, the expected world state remains invariant. Explain paired regressions versus a single aggregate pass rate.
+- Repeated trials measure consistency; seed controls fixture generation, not sampling determinism. Show the benchmark JSON and per-model latency/token counts.
+- A provider returning 401, 403 or 429 opens a run-local circuit breaker; skipped trials are explicit and cannot be shown as successful inference.
+- Do not represent scripted-reference results or test-double responses as model accuracy. Live Groq inference must be measured using a valid key.
+
+Potential next stages: independent external benchmark data, additional domains, a real MCP target and OpenTelemetry integration, secure hosted demo, and a model/guardrail adaptive ablation. The current prototype is not a production guarantee.
