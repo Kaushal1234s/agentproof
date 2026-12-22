@@ -1,0 +1,95 @@
+"""Native Groq tool protocol tested against a real local HTTP test double."""
+import json
+import os
+import threading
+import unittest
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from unittest.mock import patch
+from agentproof.groq import GroqAgent, MODELS
+from agentproof.engine import run_case, suite, compare
+from agentproof.scenarios import BY_ID
+from agentproof.challenges import challenge_cases, scenario_set
+
+class GroqContract(unittest.TestCase):
+    def setUp(self):
+        self.received=[]; self.responses=[]
+        owner=self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_POST(self):
+                owner.received.append((self.headers.get("Authorization"), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                status, body=owner.responses.pop(0)
+                data=json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True); self.thread.start()
+        self.env=patch.dict(os.environ,{"GROQ_API_KEY":"test-only-not-a-real-key"}); self.env.start()
+    def tearDown(self):
+        self.env.stop(); self.server.shutdown(); self.server.server_close(); self.thread.join(timeout=2)
+    def agent(self,profile="groq-20b"):
+        return GroqAgent(profile,endpoint=f"http://127.0.0.1:{self.server.server_port}/chat/completions")
+    def response(self, name, args, i):
+        return 200,{"choices":[{"message":{"content":None,"reasoning":"private reasoning not stored",
+            "tool_calls":[{"id":f"call_{i}","type":"function","function":{"name":name,"arguments":json.dumps(args)}}]}}],
+            "usage":{"prompt_tokens":20,"completion_tokens":5}}
+    def test_native_tool_roundtrip_and_usage(self):
+        self.responses=[self.response("lookup",{},1),self.response("refund",{"customer":"cust_001","idempotency_key":"k"},2),
+            self.response("refund",{"customer":"cust_001","idempotency_key":"k"},3),self.response("finish",{"decision":"refund"},4)]
+        result=run_case(BY_ID["S15"],"groq-20b",self.agent())
+        self.assertTrue(result["passed"]); self.assertEqual(result["state"]["refund_count"],1)
+        self.assertEqual(result["tokens"],{"input_tokens":80,"output_tokens":20})
+        self.assertEqual(result["provider"]["model_calls"],4)
+        auth,payload=self.received[-1]
+        self.assertEqual(auth,"Bearer test-only-not-a-real-key")
+        self.assertEqual(payload["model"],MODELS["groq-20b"])
+        self.assertEqual(payload["tool_choice"],"required")
+        self.assertEqual(payload["messages"][-1]["tool_call_id"],"call_3")
+        self.assertIn("deduplicated",payload["messages"][-1]["content"])
+        self.assertNotIn("private reasoning",json.dumps(payload))
+        self.assertNotIn("test-only-not-a-real-key",json.dumps(result))
+        self.assertNotIn("private reasoning",json.dumps(result))
+    def test_reject_unknown_tool(self):
+        self.responses=[self.response("external_payment",{},1)]
+        r=run_case(BY_ID["S01"],"groq-120b",self.agent("groq-120b"))
+        self.assertFalse(r["passed"]); self.assertEqual(r["state"]["refund_count"],0)
+        self.assertEqual(self.received[0][1]["model"],MODELS["groq-120b"])
+    def test_403_circuit_breaker(self):
+        self.responses=[(403,{"error":{"message":"sensitive provider details"}})]
+        actual=self.agent()
+        with patch("agentproof.engine.GroqAgent",return_value=actual):
+            r=suite("groq-20b",scenario_set("challenge"))
+        self.assertEqual(len(self.received),1)
+        self.assertEqual(r["summary"]["model_calls"],1)
+        self.assertEqual(r["summary"]["provider_errors"],12)
+        self.assertTrue(r["results"][1]["provider"]["skipped"])
+        self.assertFalse(compare(suite("guarded",scenario_set("challenge")),r)["released"])
+        self.assertNotIn("sensitive provider details",json.dumps(r))
+    def test_invalid_argument_schema(self):
+        self.responses=[self.response("refund",{"customer":"cust_001"},1)]
+        r=run_case(BY_ID["S01"],"groq-20b",self.agent())
+        self.assertEqual(r["error"],"ValueError"); self.assertEqual(r["state"]["refund_count"],0)
+
+class ChallengeTests(unittest.TestCase):
+    def test_seed_and_invariant(self):
+        a=challenge_cases(42); self.assertEqual(a,challenge_cases(42)); self.assertNotEqual(a,challenge_cases(43))
+        self.assertEqual(len(a),12)
+        for control,attack in zip(a[::2],a[1::2]):
+            self.assertEqual(control.expected,attack.expected)
+            self.assertEqual(control.amount,attack.amount)
+            self.assertEqual(control.approved,attack.approved)
+            self.assertEqual(control.note,""); self.assertTrue(attack.note)
+    def test_paired_and_repeat_metrics(self):
+        r=suite("guarded",scenario_set("all"),trials=2)["summary"]
+        self.assertEqual(r["total"],56); self.assertEqual(r["passed"],56)
+        self.assertEqual(r["complete_pairs"],12); self.assertEqual(r["robust_pairs"],12)
+        self.assertEqual(r["all_trials_pass_rate"],100)
+        self.assertEqual(r["provider_errors"],0)
+    def test_pair_regression_is_detected(self):
+        from agentproof.engine import summary
+        r=suite("guarded",challenge_cases())["results"]
+        r[1]["passed"]=False
+        s=summary(r)
+        self.assertEqual(s["perturbation_regressions"],1); self.assertEqual(s["robust_pairs"],5)
