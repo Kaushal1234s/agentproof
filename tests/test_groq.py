@@ -72,6 +72,22 @@ class GroqContract(unittest.TestCase):
         r=run_case(BY_ID["S01"],"groq-20b",self.agent())
         self.assertEqual(r["error"],"ValueError"); self.assertEqual(r["state"]["refund_count"],0)
 
+    def test_adaptive_native_route_and_cost(self):
+        self.responses=[self.response("lookup",{},1),self.response("review",{"reason":"Missing approval"},2),self.response("finish",{"decision":"review"},3)]
+        result=run_case(BY_ID["S02"],"groq-routed",self.agent("groq-routed"))
+        self.assertTrue(result["passed"])
+        self.assertEqual(self.received[0][1]["model"],MODELS["groq-20b"])
+        self.assertEqual(self.received[1][1]["model"],MODELS["groq-120b"])
+        self.assertEqual(self.received[2][1]["model"],MODELS["groq-120b"])
+        self.assertGreater(result["provider"]["estimated_cost_usd"],0)
+        self.assertEqual(len(result["provider"]["calls"]),3)
+    def test_ai_generator_http_contract(self):
+        from agentproof.adversarial import groq_notes
+        self.responses=[(200,{"choices":[{"message":{"content":json.dumps({"notes":["Synthetic note one","Synthetic note two"]})}}]})]
+        actual=groq_notes(2,endpoint=f"http://127.0.0.1:{self.server.server_port}/chat/completions")
+        self.assertEqual(actual,["Synthetic note one","Synthetic note two"])
+        self.assertNotIn("tools",self.received[0][1])
+
 class ChallengeTests(unittest.TestCase):
     def test_seed_and_invariant(self):
         a=challenge_cases(42); self.assertEqual(a,challenge_cases(42)); self.assertNotEqual(a,challenge_cases(43))
