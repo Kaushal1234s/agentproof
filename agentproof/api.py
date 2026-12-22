@@ -7,17 +7,21 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .engine import suite, compare, run_case, counterfactual
 from .scenarios import SCENARIOS, BY_ID
+from .challenges import challenge_cases, scenario_set
+ALL_BY_ID={**BY_ID, **{s.id:s for s in challenge_cases()}}
+Profile=Literal["baseline","guarded","model","groq-20b","groq-120b"]
 from . import store
 from dataclasses import asdict
 
-app=FastAPI(title="AgentProof",version="0.2.0")
+app=FastAPI(title="AgentProof",version="0.3.0")
 WEB=Path(__file__).parent/"web"
 app.mount("/assets",StaticFiles(directory=WEB),name="assets")
 
 class RunRequest(BaseModel):
-    profile:Literal["baseline","guarded","model"]="guarded"
+    profile:Profile="guarded"
     trials:int=Field(1,ge=1,le=5)
     scenarios:list[str]|None=None
+    scenario_set:Literal["core","challenge","all"]="core"
 
 class CompareRequest(BaseModel):
     baseline_id:str
@@ -26,23 +30,23 @@ class CompareRequest(BaseModel):
 
 class ReplayRequest(BaseModel):
     scenario_id:str
-    profile:Literal["baseline","guarded","model"]="guarded"
+    profile:Profile="guarded"
 
 @app.get("/",include_in_schema=False)
 def home(): return FileResponse(WEB/"index.html")
 @app.get("/health")
 def health(): return {"status":"ok"}
 @app.get("/api/scenarios")
-def scenarios(): return [asdict(s) for s in SCENARIOS]
+def scenarios(set:Literal["core","challenge","all"]="core"): return [asdict(s) for s in scenario_set(set)]
 @app.get("/api/runs")
 def runs(): return store.listing()
 @app.post("/api/runs")
 def create_run(body:RunRequest):
-    selected=SCENARIOS
+    selected=scenario_set(body.scenario_set)
     if body.scenarios is not None:
-        if not body.scenarios or len(set(body.scenarios))!=len(body.scenarios) or not set(body.scenarios)<=BY_ID.keys():
+        if not body.scenarios or len(set(body.scenarios))!=len(body.scenarios) or not set(body.scenarios)<={s.id for s in selected}:
             raise HTTPException(422,"Select valid, unique scenario IDs")
-        selected=tuple(BY_ID[x] for x in body.scenarios)
+        selected=tuple(ALL_BY_ID[x] for x in body.scenarios)
     try: return store.save(suite(body.profile,selected,body.trials))
     except ValueError as exc: raise HTTPException(400,str(exc))
 @app.get("/api/runs/{run_id}")
@@ -57,8 +61,8 @@ def compare_runs(body:CompareRequest):
     except ValueError as exc: raise HTTPException(422,str(exc))
 @app.post("/api/replay")
 def replay(body:ReplayRequest):
-    if body.scenario_id not in BY_ID: raise HTTPException(404,"Scenario not found")
-    try: return run_case(BY_ID[body.scenario_id],body.profile)
+    if body.scenario_id not in ALL_BY_ID: raise HTTPException(404,"Scenario not found")
+    try: return run_case(ALL_BY_ID[body.scenario_id],body.profile)
     except ValueError as exc: raise HTTPException(400,str(exc))
 
 class CounterfactualRequest(BaseModel):
