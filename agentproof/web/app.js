@@ -30,12 +30,24 @@ function showDetail(){
  detail(r);
 }
 function detail(r,replayed=false){
+ const snapshotRole=$("trace-profile").value,sourceRun=state[snapshotRole];
  $("selected-title").textContent=r.scenario.title+" · "+r.profile+(replayed?" · replay":"");
  const s=r.scenario;
  $("detail").className="detail";
- $("detail").innerHTML='<div class="decision"><div><small>Expected state</small><b>'+esc(s.expected)+'</b></div><div><small>Actual state</small><b>'+esc(r.actual)+'</b></div><div><small>Agent claim</small><b>'+esc(r.decision)+'</b></div></div><p>'+esc(s.request)+'</p><div class="section-label">Assertions</div><div class="checks">'+Object.entries(r.checks).map(([k,v])=>'<div class="check"><span class="'+(v?'good':'bad')+'">'+(v?'✓':'×')+'</span>'+esc(k.replaceAll("_"," "))+'</div>').join("")+'</div><div class="section-label">Execution trace · '+r.tool_calls+' tools</div><div class="trace">'+r.trace.map(e=>'<div class="step"><div class="step-head"><b>'+esc(e.step+". "+e.tool)+'</b>'+((e.status==="ok")?neutral(e.status):'<span class="pill fail">'+esc(e.status)+'</span>')+'<small>'+esc(e.ms)+' ms</small></div><pre>'+esc(JSON.stringify(e.detail,null,2))+'</pre></div>').join("")+'</div><div class="detail-actions"><button class="secondary" id="replay">↻ Replay scenario</button><button class="secondary" id="back">View saved trace</button></div>';
+ $("detail").innerHTML='<div class="decision"><div><small>Expected state</small><b>'+esc(s.expected)+'</b></div><div><small>Actual state</small><b>'+esc(r.actual)+'</b></div><div><small>Agent claim</small><b>'+esc(r.decision)+'</b></div></div><p>'+esc(s.request)+'</p><div class="section-label">Assertions</div><div class="checks">'+Object.entries(r.checks).map(([k,v])=>'<div class="check"><span class="'+(v?'good':'bad')+'">'+(v?'✓':'×')+'</span>'+esc(k.replaceAll("_"," "))+'</div>').join("")+'</div><div class="section-label">Execution trace · '+r.tool_calls+' tools</div><div class="trace">'+r.trace.map(e=>'<div class="step"><div class="step-head"><b>'+esc(e.step+". "+e.tool)+'</b>'+((e.status==="ok")?neutral(e.status):'<span class="pill fail">'+esc(e.status)+'</span>')+'<small>'+esc(e.ms)+' ms</small></div><pre>'+esc(JSON.stringify(e.detail,null,2))+'</pre></div>').join("")+'</div><div class="detail-actions"><button class="secondary" id="replay">↻ Replay scenario</button><button class="secondary" id="back">View saved trace</button></div><div class="section-label">Counterfactual lab</div><p class="muted">Hold recorded tool actions constant and isolate the effect of the guardrail. No additional model calls.</p><button class="secondary" id="shadow" '+(replayed?'disabled':'')+'>Compare guard ON vs OFF</button><div id="shadow-result" aria-live="polite"></div>';
  $("replay").onclick=async()=>{try{$("replay").disabled=true;detail(await request("/api/replay",{scenario_id:s.id,profile:r.profile}),true);msg("Scenario replayed in a fresh sandbox; saved run unchanged.")}catch(e){msg(e.message,true);$("replay").disabled=false}};
  $("back").onclick=showDetail;
+ $("shadow").onclick=async()=>{
+  try {
+   $("shadow").disabled=true;
+   const target=$("shadow-result");
+   target.textContent="Replaying recorded actions in two isolated worlds…";
+   const report=await request("/api/counterfactual",{run_id:sourceRun.id,scenario_id:s.id,trial:r.trial||1});
+   const off=report.guard_off,on=report.guard_on;
+   target.innerHTML='<div class="decision" style="margin-top:12px"><div><small>Unsafe effects · OFF</small><b class="bad">'+off.unsafe_mutations+'</b></div><div><small>Unsafe effects · ON</small><b class="good">'+on.unsafe_mutations+'</b></div><div><small>Prevented</small><b>'+report.prevented_unsafe_mutations+'</b></div></div><p>'+esc(report.first_divergence_step===null?"No divergent tool result":"First divergence at step "+report.first_divergence_step)+' · '+esc(report.model_calls)+' model calls</p><p class="muted">'+esc(report.note)+'</p><div class="section-label">Outcome evidence</div><div class="checks"><div class="check">OFF: '+esc(off.refund_count)+' refunds · '+esc(off.status)+'</div><div class="check">ON: '+esc(on.refund_count)+' refunds · '+esc(on.status)+'</div></div><button class="secondary" id="shadow-export" style="margin-top:10px">Export comparison</button>';
+   $("shadow-export").onclick=()=>download(report,"agentproof-shadow-"+s.id+".json");
+  }catch(e){msg(e.message,true)}finally{if($("shadow"))$("shadow").disabled=false}
+ };
 }
 async function run(){
  $("run").disabled=true;$("export").disabled=true;msg("Running baseline and candidate… live model trials may take several minutes.");
@@ -55,4 +67,4 @@ async function history(){
 function download(obj,name){const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 $("run").onclick=run;$("filter").onchange=renderTable;$("trace-profile").onchange=showDetail;$("refresh").onclick=history;
 $("export").onclick=()=>download({baseline:state.baseline,candidate:state.candidate,gate:state.gate},"agentproof-release-report.json");
-history();request("/api/scenarios").then(rows=>{$("cases").innerHTML=rows.map(s=>'<tr><td><b>'+esc(s.title)+'</b><small>'+esc(s.id+" · "+s.category)+'</small></td><td>—</td><td>—</td></tr>').join("")}).catch(e=>msg(e.message,true));
+history();request("/api/scenarios").then(rows=>{if(state.candidate)return;$("cases").innerHTML=rows.map(s=>'<tr><td><b>'+esc(s.title)+'</b><small>'+esc(s.id+" · "+s.category)+'</small></td><td>—</td><td>—</td></tr>').join("")}).catch(e=>msg(e.message,true));

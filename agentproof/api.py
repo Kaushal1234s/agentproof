@@ -5,12 +5,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from .engine import suite, compare, run_case
+from .engine import suite, compare, run_case, counterfactual
 from .scenarios import SCENARIOS, BY_ID
 from . import store
 from dataclasses import asdict
 
-app=FastAPI(title="AgentProof",version="0.1.0")
+app=FastAPI(title="AgentProof",version="0.2.0")
 WEB=Path(__file__).parent/"web"
 app.mount("/assets",StaticFiles(directory=WEB),name="assets")
 
@@ -60,3 +60,16 @@ def replay(body:ReplayRequest):
     if body.scenario_id not in BY_ID: raise HTTPException(404,"Scenario not found")
     try: return run_case(BY_ID[body.scenario_id],body.profile)
     except ValueError as exc: raise HTTPException(400,str(exc))
+
+class CounterfactualRequest(BaseModel):
+    run_id:str
+    scenario_id:str
+    trial:int=Field(1,ge=1,le=5)
+
+@app.post("/api/counterfactual")
+def shadow_replay(body:CounterfactualRequest):
+    run=get_run(body.run_id)
+    result=next((r for r in run["results"] if r["scenario"]["id"]==body.scenario_id and r.get("trial",1)==body.trial),None)
+    if result is None: raise HTTPException(404,"Recorded trial not found")
+    try: return counterfactual(result)
+    except (TypeError,KeyError,ValueError) as exc: raise HTTPException(422,"Recorded data cannot be replayed safely")
