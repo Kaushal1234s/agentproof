@@ -1,13 +1,15 @@
 """Local development API and dashboard."""
 from pathlib import Path
 from typing import Literal
+from contextlib import contextmanager
+from threading import Lock
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 import os, base64, secrets
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from .engine import suite, compare, run_case, counterfactual
+from .engine import suite, compare, run_case, counterfactual, MAX_STEPS
 from .scenarios import SCENARIOS, BY_ID
 from .challenges import challenge_cases, scenario_set
 from .adversarial import generate
@@ -40,11 +42,42 @@ def check_live(profile):
     if profile not in {"baseline","guarded"} and os.environ.get("AGENTPROOF_DEPLOY_MODE")=="cloud" and os.environ.get("AGENTPROOF_ENABLE_LIVE")!="1":
         raise HTTPException(403,"Live provider spending disabled on this deployment")
 
+# One worker per container. Reserve the worst-case model-call count, even on
+# failure. Not a durable or monetary quota: counters reset on process restart.
+_cloud_live_lock = Lock()
+_cloud_live_reserved = 0
+_cloud_live_active = False
+CLOUD_MAX_MODEL_CALLS = 100
+CLOUD_MAX_CASE_TRIALS = 2
+
+@contextmanager
+def live_budget(profile, case_trials):
+    global _cloud_live_reserved, _cloud_live_active
+    check_live(profile)
+    if os.environ.get("AGENTPROOF_DEPLOY_MODE") != "cloud" or profile in {"baseline", "guarded"}:
+        yield
+        return
+    if case_trials > CLOUD_MAX_CASE_TRIALS:
+        raise HTTPException(422, "Cloud live runs allow at most two case-trials; select Live smoke.")
+    reserve = case_trials * MAX_STEPS
+    with _cloud_live_lock:
+        if _cloud_live_active:
+            raise HTTPException(429, "Another live experiment is running")
+        if _cloud_live_reserved + reserve > CLOUD_MAX_MODEL_CALLS:
+            raise HTTPException(429, "Cloud live process budget exhausted")
+        _cloud_live_reserved += reserve
+        _cloud_live_active = True
+    try:
+        yield
+    finally:
+        with _cloud_live_lock:
+            _cloud_live_active = False
+
 class RunRequest(BaseModel):
     profile:Profile="guarded"
     trials:int=Field(1,ge=1,le=5)
     scenarios:list[str]|None=None
-    scenario_set:Literal["core","challenge","all","generated"]="core"
+    scenario_set:Literal["core","challenge","all","generated","smoke"]="core"
 
 class CompareRequest(BaseModel):
     baseline_id:str
@@ -60,7 +93,7 @@ def home(): return FileResponse(WEB/"index.html")
 @app.get("/health")
 def health(): return {"status":"ok"}
 @app.get("/api/scenarios")
-def scenarios(set:Literal["core","challenge","all","generated"]="core"): return [asdict(s) for s in scenario_set(set)]
+def scenarios(set:Literal["core","challenge","all","generated","smoke"]="core"): return [asdict(s) for s in scenario_set(set)]
 @app.get("/api/runs")
 def runs(): return store.listing()
 @app.post("/api/runs")
@@ -71,7 +104,9 @@ def create_run(body:RunRequest):
         if not body.scenarios or len(set(body.scenarios))!=len(body.scenarios) or not set(body.scenarios)<={s.id for s in selected}:
             raise HTTPException(422,"Select valid, unique scenario IDs")
         selected=tuple(ALL_BY_ID[x] for x in body.scenarios)
-    try: return store.save(suite(body.profile,selected,body.trials))
+    try:
+        with live_budget(body.profile, len(selected)*body.trials):
+            return store.save(suite(body.profile,selected,body.trials))
     except ValueError as exc: raise HTTPException(400,str(exc))
 @app.get("/api/runs/{run_id}")
 def get_run(run_id:str):
@@ -87,7 +122,9 @@ def compare_runs(body:CompareRequest):
 def replay(body:ReplayRequest):
     check_live(body.profile)
     if body.scenario_id not in ALL_BY_ID: raise HTTPException(404,"Scenario not found")
-    try: return run_case(ALL_BY_ID[body.scenario_id],body.profile)
+    try:
+        with live_budget(body.profile, 1):
+            return run_case(ALL_BY_ID[body.scenario_id],body.profile)
     except ValueError as exc: raise HTTPException(400,str(exc))
 
 class CounterfactualRequest(BaseModel):
