@@ -1,0 +1,92 @@
+name: Hosted AgentProof smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hosted-agentproof-smoke
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify deployed health, auth, UI, one Groq trial and saved evidence
+        env:
+          AGENTPROOF_HOSTED_TOKEN: ${{ secrets.AGENTPROOF_HOSTED_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          ROOT = "https://agentproof-vaqf.onrender.com"
+          token = os.environ.get("AGENTPROOF_HOSTED_TOKEN", "")
+          if len(token) < 24:
+              raise SystemExit("Configure temporary AGENTPROOF_HOSTED_TOKEN secret first")
+
+          # Never forward authorization to another URL, print it, or log raw bodies.
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          client = urllib.request.build_opener(NoRedirect())
+          auth = "Basic " + base64.b64encode(("agentproof:" + token).encode()).decode()
+
+          def request(path, payload=None, authenticated=True, expected=200, raw=False):
+              headers = {"Accept": "application/json"}
+              if authenticated:
+                  headers["Authorization"] = auth
+              if payload is not None:
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(ROOT + path, headers=headers,
+                  data=None if payload is None else json.dumps(payload).encode())
+              try:
+                  with client.open(req, timeout=180) as response:
+                      status, data = response.status, response.read(4_000_000)
+              except urllib.error.HTTPError as error:
+                  status, data = error.code, b""
+              except (urllib.error.URLError, TimeoutError):
+                  raise SystemExit("Network or timeout while requesting " + path) from None
+              print(f"{req.get_method()} {path} HTTP {status}", flush=True)
+              if status != expected:
+                  raise SystemExit(f"Unexpected HTTP status {status} at {path}")
+              if expected != 200:
+                  return None
+              return data if raw else json.loads(data)
+
+          assert request("/health", authenticated=False) == {"status": "ok"}
+          request("/", authenticated=False, expected=401)
+          assert b"AgentProof" in request("/", raw=True)
+          fixtures = request("/api/scenarios?set=smoke")
+          assert len(fixtures) == 1
+          print("Hosted dashboard and single-case fixture verified", flush=True)
+          body = {"profile": "guarded", "scenario_set": "smoke", "trials": 1}
+          reference = request("/api/runs", body)
+          assert reference["summary"]["passed"] == 1
+          body["profile"] = "groq-20b"
+          result = request("/api/runs", body)
+          row = result["results"][0]
+          provider = row.get("provider") or {}
+          metrics = result["summary"]
+          # Only bounded, non-secret telemetry. No response text or credential.
+          report = {
+              "run_id": result["id"], "model": provider.get("model"),
+              "http_status": provider.get("http_status"), "error": row.get("error"),
+              "model_calls": metrics["model_calls"], "total_tokens": metrics["total_tokens"],
+              "latency_ms": row["duration_ms"], "estimated_cost_usd": metrics["estimated_cost_usd"],
+              "passed": row["passed"], "checks": row["checks"],
+              "provider_statuses": [c.get("status") for c in provider.get("calls", [])]
+          }
+          print("HOSTED_GROQ_RESULT " + json.dumps(report, sort_keys=True), flush=True)
+          persisted = request("/api/runs/" + result["id"])
+          assert persisted["id"] == result["id"]
+          comparison = request("/api/compare", {
+              "baseline_id": reference["id"], "candidate_id": result["id"], "min_rate": 100})
+          print("Release gate passed: " + str(comparison["released"]), flush=True)
+          assert report["http_status"] == 200 and report["total_tokens"] > 0
+          assert 1 <= report["model_calls"] <= 10
+          assert report["passed"] and comparison["released"]
+          PY
