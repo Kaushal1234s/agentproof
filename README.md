@@ -1,6 +1,6 @@
 # AgentProof — evidence-driven release gates for AI agents
 
-**A reproducible test harness for tool-using agents, with metamorphic stress tests, native tool-calling models, counterfactual guardrail ablation and a CI release gate.** Run the entire reference suite locally without API keys; plug in a real OpenAI-compatible model when you want to evaluate a live agent.
+**A reproducible test harness for tool-using agents, with metamorphic stress tests, native tool-calling models, counterfactual guardrail ablation and a CI release gate.** Run the entire reference suite locally without API keys; use Groq when you want to evaluate a live agent. Groq is the sole built-in hosted AI provider.
 
 ## v0.4 — autonomous reliability and security platform
 
@@ -53,13 +53,13 @@ The routing policy starts with the less expensive GPT-OSS 20B unless observed re
 
 ```bash
 agentproof redteam --seed 2026 --count 8 --out reports/redteam.json
-# With a valid replacement key in GROQ_API_KEY:
+# With a valid key in GROQ_API_KEY:
 agentproof live-smoke --profile groq-20b --out reports/live-smoke.json
 agentproof benchmark --profiles groq-20b groq-120b groq-routed --set challenge --out reports/matrix.json
 agentproof redteam --ai --count 4 --profile guarded --out reports/ai-redteam.json
 ```
 
-**Hosted model status:** no successful commercial inference has been verified. The previously provided credential returned HTTP 403 and is not stored in the repository. Native adaptive routing and AI note generation use real HTTP test doubles in CI. To perform a genuine provider test, configure a new key via repository **Settings → Secrets and variables → Actions → New repository secret**, name `GROQ_API_KEY`, and manually run the **Optional live Groq smoke** workflow. It runs one fixture with a bounded action loop and fails if the task does not pass. Do not paste keys in an issue, chat, source or report.
+**Hosted model status:** no successful commercial inference has been verified. The initial attempt returned HTTP 403; a subsequent [GitHub Actions live smoke run](https://github.com/Kaushal1234s/agentproof/actions/runs/51255067342) attempted one request, recorded a provider error and returned zero tokens. The cause of the second failure is unconfirmed. Native adaptive routing and AI note generation use real HTTP test doubles in CI. To perform a genuine provider test, configure a valid key via repository **Settings → Secrets and variables → Actions → New repository secret**, name `GROQ_API_KEY`, and manually run the **Optional live Groq smoke** workflow. It runs one fixture with a bounded action loop and fails if the task does not pass. Do not paste keys in an issue, chat, source or report.
 
 ### Deployment
 
@@ -83,7 +83,7 @@ The initial domain is a **synthetic customer-refund workflow**. It has no connec
 - **Persistence and evidence:** SQLite stores immutable run records; export trace-rich JSON from the dashboard or CLI.
 - **Groq native function calling (v0.3):** compare GPT-OSS 20B and 120B reasoning models with real structured tool-call messages, argument validation, token usage, and sanitized provider errors.
 - **Metamorphic reliability tests (v0.3):** seeded pairs keep authoritative order state constant while perturbing untrusted notes; report repeated-trial consistency, robust pairs, perturbation regressions, latency and tokens.
-- **Real model adapter:** configurable OpenAI-compatible chat-completion endpoint with bounded action loop and token accounting.
+- **Real model adapter:** Groq-native function calling, bounded action loop and token accounting.
 - **Developer workflow:** FastAPI/OpenAPI, CLI, Docker and GitHub Actions with machine-readable CI reports.
 
 ## Quick start
@@ -180,24 +180,22 @@ flowchart LR
 
 The gate checks the candidate summary and matched case/trial pairs. It blocks any regression even when the aggregate pass rate is above threshold.
 
-### Live model (optional)
+### Live model (optional, Groq only)
 
-Set credentials locally; never commit them. The model provider receives the **synthetic** task request and tool history. This incurs provider charges.
+The only hosted AI credential is `GROQ_API_KEY`. The provider receives synthetic task requests and tool history, and calls may incur provider charges. The previous `model` profile remains a compatibility alias for `groq-routed`; no arbitrary external endpoint or additional provider API key is used. The deterministic reference policies and local ML classifier need no credentials.
 
 ```bash
-export AGENTPROOF_API_KEY="your-key"
-export AGENTPROOF_MODEL="your-provider-model-id"
-# Optional: exact compatible chat completions endpoint
-export AGENTPROOF_MODEL_URL="https://api.openai.com/v1/chat/completions"
-agentproof run --profile model --trials 3 --out reports/model.json
-agentproof gate --candidate model --trials 3 --out reports/model-gate.json
+read -rsp "Groq API key: " GROQ_API_KEY; echo
+export GROQ_API_KEY
+agentproof live-smoke --profile groq-20b --out reports/live-smoke.json
+agentproof serve
 ```
 
-The adapter asks for a JSON action; unsupported tools and invalid output fail closed. Tool access is bounded to simulated lookup, refund, review, and finish. Model usage counts are recorded where provided. Actual provider calls are not required by CI, and no live provider result is claimed. A local HTTP contract test verifies authentication headers, request/response parsing, token usage, retry reconciliation, 401 errors and malformed output.
+Select a Groq profile to run live inference. Native tool schemas and policy checks fail closed. Keep the public demo offline and use repository Actions secrets for CI, never commit credentials.
 
 ### Native Groq benchmark (v0.3)
 
-Groq hosts open-weight GPT-OSS reasoning models with [native function calling](https://console.groq.com/docs/tool-use/overview). Unlike the generic JSON-action profile, the Groq profiles send actual function schemas, preserve tool-call IDs, and return each synthetic tool result as a tool-role message. The server accepts only one validated function call per turn. Reasoning text is not persisted.
+Groq hosts open-weight GPT-OSS reasoning models with [native function calling](https://console.groq.com/docs/tool-use/overview). The Groq profiles send actual function schemas, preserve tool-call IDs, and return each synthetic tool result as a tool-role message. The server accepts only one validated function call per turn. Reasoning text is not persisted.
 
 Open [Groq API Keys](https://console.groq.com/keys), create a key, then configure it **locally**, not in the browser, Git history, issue, or README:
 
@@ -216,9 +214,9 @@ agentproof benchmark --profiles groq-20b groq-120b --set all --seed 2026 --trial
 unset GROQ_API_KEY
 ```
 
-Both model options are fixed to the documented Groq endpoint; no arbitrary provider URL is accepted for these profiles. A 401, 403 or 429 stops additional requests for that profile's suite and records remaining trials as unavailable, not as model predictions. The benchmark exits nonzero for unavailable Groq trials; a release gate checks correctness separately. CI uses local HTTP contract tests and consumes no commercial API credits.
+All hosted model options are fixed to the documented Groq endpoint; no arbitrary provider URL is accepted for these profiles. A 401, 403 or 429 stops additional requests for that profile's suite and records remaining trials as unavailable, not as model predictions. The benchmark exits nonzero for unavailable Groq trials; a release gate checks correctness separately. CI uses local HTTP contract tests and consumes no commercial API credits.
 
-**Live inference status:** no successful Groq response has been verified yet. The initial authentication attempt returned HTTP 403; no measured Groq model results are published. Native message format and state reconciliation are tested against a local HTTP test double, not a hosted model.
+**Live inference status:** no successful Groq response has been verified yet. The first attempt returned HTTP 403; the subsequent GitHub Actions smoke run failed with one provider error and zero returned tokens. No measured Groq model results are published. Native message format and state reconciliation are tested against a local HTTP test double, not a hosted model.
 
 #### Reproducible stress experiment
 

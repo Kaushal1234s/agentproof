@@ -34,7 +34,7 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(self.client.get("/").status_code,200)
         self.assertEqual(self.client.get("/assets/app.js").status_code,200)
     def test_model_missing_config(self):
-        with patch.dict(os.environ,{"AGENTPROOF_API_KEY":"","AGENTPROOF_MODEL":""}):
+        with patch.dict(os.environ,{"GROQ_API_KEY":"","AGENTPROOF_API_KEY":"ignored","AGENTPROOF_MODEL":"ignored"}):
             self.assertEqual(self.client.post("/api/runs",json={"profile":"model"}).status_code,400)
     def test_counterfactual_from_persisted_result(self):
         run=self.client.post("/api/runs",json={"profile":"baseline","scenarios":["S02"]}).json()

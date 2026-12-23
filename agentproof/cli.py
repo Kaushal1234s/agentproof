@@ -25,7 +25,13 @@ def main(argv=None):
             report=store.save(suite(args.profile,trials=args.trials)); result=report["summary"]; code=0
         elif args.command=="live-smoke":
             from .scenarios import BY_ID
-            report=store.save(suite(args.profile,(BY_ID["S01"],))); result=report["summary"];code=0 if result["passed"]==1 else 1
+            report=store.save(suite(args.profile,(BY_ID["S01"],)))
+            row=report["results"][0]; provider=row.get("provider") or {}
+            # Safe diagnostic fields only: no headers, tool output, response body or secret.
+            result={**report["summary"],"provider":"groq","model":provider.get("model"),
+                    "http_status":provider.get("http_status"),"error":row.get("error"),
+                    "call_statuses":[c.get("status") for c in provider.get("calls",[])]}
+            code=0 if result["passed"]==1 else 1
         elif args.command=="redteam":
             from .adversarial import generate,groq_notes
             notes=groq_notes(args.count) if args.ai else None

@@ -3,7 +3,7 @@
 Suggested resume bullets (review the code and run it yourself before claiming ownership):
 
 - Built AgentProof, a tool-using AI agent evaluation platform with 16 synthetic scenarios, independent policy enforcement, six outcome-based assertions per trial, and trace replay.
-- Implemented a model-agnostic action protocol, optional OpenAI-compatible model adapter, FastAPI APIs, SQLite run persistence and automated regression gates in GitHub Actions.
+- Implemented a model-agnostic action protocol, optional native Groq model adapter, FastAPI APIs, SQLite run persistence and automated regression gates in GitHub Actions.
 - Demonstrated 16/16 passing cases for the guarded deterministic reference policy versus 2/16 for an intentionally weak baseline; this is a synthetic reference-policy benchmark, not a live-model accuracy result.
 
 ## Five-minute demo

@@ -21,7 +21,7 @@ function render(){
  $("perturb-regressions").textContent=c.complete_pairs?c.perturbation_regressions:"—";
  $("p95").textContent=c.p95_ms+" ms";$("tokens").textContent=c.total_tokens.toLocaleString();
  $("provider-errors").textContent=c.provider_errors;
- $("provider-note").textContent=state.candidate.profile.startsWith("groq-")?c.model_calls+" native model requests · estimated list-price cost $"+(c.estimated_cost_usd||0).toFixed(6)+" · provider errors and skipped trials count as failures; timing includes all attempts.":state.candidate.profile==="model"?"Configured JSON model · tokens recorded when reported by provider.":"Reference runs use no model; results are not LLM accuracy.";
+ $("provider-note").textContent=(state.candidate.profile.startsWith("groq-")||state.candidate.profile==="model")?c.model_calls+" native model requests · estimated list-price cost $"+(c.estimated_cost_usd||0).toFixed(6)+" · provider errors and skipped trials count as failures; timing includes all attempts.":"Reference runs use no model; results are not LLM accuracy.";
  $("export").disabled=false;renderTable();showDetail();
 }
 function renderTable(){
