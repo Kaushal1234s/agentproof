@@ -15,7 +15,7 @@
 | Model routing | Advisory classifier plus policy signals routes cheap GPT-OSS 20B first, escalates to 120B on observed risk; sticky escalation and cost/latency telemetry |
 | Adversarial generation | Seeded compositional perturbations, optional Groq-generated note text with validated schema |
 | Trace anomaly detection | IsolationForest fit on passing synthetic trajectories; advisory only, deliberately not a release criterion |
-| Deployability | Non-root Docker; cloud-mode fail-closed Basic auth, live spend off by default; ECS Express deployment plan |
+| Deployability | Non-root Docker; cloud-mode fail-closed Basic auth, live spend off by default; ECS Express deployment plan and [optional Render Free configuration](deploy/RENDER.md) |
 
 ### Measured results
 

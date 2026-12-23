@@ -26,6 +26,7 @@ def challenge_cases(seed=DEFAULT_SEED):
     return tuple(result)
 
 def scenario_set(name, seed=DEFAULT_SEED):
+    if name == "smoke": return (BY_ID["S01"],)
     if name == "core": return SCENARIOS
     if name == "challenge": return challenge_cases(seed)
     if name == "all": return SCENARIOS + challenge_cases(seed)

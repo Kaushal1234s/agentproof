@@ -1,0 +1,29 @@
+# Optional free portfolio deployment. No credentials are committed.
+services:
+  - type: web
+    name: agentproof
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: AGENTPROOF_DEPLOY_MODE
+        value: cloud
+      - key: AGENTPROOF_ACCESS_TOKEN
+        generateValue: true
+      - key: AGENTPROOF_ENABLE_LIVE
+        value: "0"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
+      - key: NUMEXPR_NUM_THREADS
+        value: "1"
