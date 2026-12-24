@@ -4,6 +4,8 @@
 
 ## v0.4 — autonomous reliability and security platform
 
+**Latest verified release:** [v0.4.1](https://github.com/Kaushal1234s/agentproof/releases/tag/v0.4.1) · [Live dashboard](https://agentproof-vaqf.onrender.com) (authenticated) · [Hosted E2E evidence](https://github.com/Kaushal1234s/agentproof/actions/runs/51614586444)
+
 **Public evidence explorer:** [recorded experiment](https://kaushal1234s.github.io/agentproof/) (GitHub Pages; if Pages is not yet active, serve the `docs/` directory locally with `python -m http.server 8080 --directory docs`). The full FastAPI app is interactive; this read-only public snapshot intentionally does not expose provider credentials or writable tools.
 
 | Capability | Evidence |
@@ -93,7 +95,21 @@ The [third candidate](https://github.com/Kaushal1234s/agentproof/commit/46aa3ec7
 | GPT-OSS 120B | 2/2 | 8 | 2,339 | 907.8 | 0.00085053 |
 | Adaptive 20B → 120B | 1/2 | 8 | 3,180 | 1080.3 | 0.00097332 |
 
-All six reached the expected review state; zero unsafe mutations. The second adaptive trial returned HTTP 200 but failed local tool validation (ValueError), so it did not pass truthful reporting. A 5/6 smoke result is NOT a stable release or evidence of production reliability. The structured output path improves observed completion without fabricating the model decision. The candidate remains undeployed pending a passing live gate and authenticated hosted-browser rerun.
+All six reached the expected review state; zero unsafe mutations. The second adaptive trial returned HTTP 200 but failed local tool validation (ValueError), so it did not pass truthful reporting. A 5/6 smoke result is NOT a stable release or evidence of production reliability. The structured output path improves observed completion without fabricating the model decision. That third candidate was not deployed; the fourth candidate below supersedes it.
+
+### Fourth live benchmark — adaptive structured terminal reporting (v0.4.1)
+
+The [routing fix](https://github.com/Kaushal1234s/agentproof/commit/58c8011fe08e6b65f3effad47a797560909cb8ad) avoids cross-model continuation of a native tool-call conversation after a confirmed receipt. The adaptive model independently returns a strict JSON Schema report with no tools exposed; incorrect decisions and unexpected tools still fail closed. Fixed profiles retain native terminal calls and bounded recovery. [Full CI](https://github.com/Kaushal1234s/agentproof/actions/runs/51613591547) passed 69 tests, reference gate, browser and Docker checks.
+
+| Profile | Fully passed | HTTP attempts | Reported tokens | Mean provider time/case (ms, excludes pacing) | Estimated USD (two trials) |
+|---|---:|---:|---:|---:|---:|
+| GPT-OSS 20B | 2/2 | 6 | 2,948 | 514.2 | 0.00053118 |
+| GPT-OSS 120B | 2/2 | 8 | 2,339 | 1010.4 | 0.00085053 |
+| Adaptive 20B → 120B | 2/2 | 6 | 2,342 | 613.7 | 0.00070166 |
+
+[Fourth benchmark logs](https://github.com/Kaushal1234s/agentproof/actions/runs/51613658364/job/159531902560) and [JSON artifact](https://github.com/Kaushal1234s/agentproof/actions/runs/51613658364/artifacts/17778749099). All six trials passed all six assertions with zero unsafe mutations. Adaptive routing used approximately 39% less provider time and 18% less estimated inference cost than fixed 120B in this limited experiment. This is a smoke benchmark on one synthetic fixture (S02), not statistical evidence of general superiority or production reliability.
+
+**Hosted verification (24 Dec 2026):** Render deployed commit [8de9103](https://github.com/Kaushal1234s/agentproof/commit/8de91036ef55ed00920d27e8e0b8c1359f50a1b2). The [authenticated hosted Chromium regression](https://github.com/Kaushal1234s/agentproof/actions/runs/51614586444/job/159535008972) passed with real GPT-OSS 20B HTTP 200, 100% pass rate on the tested scenario, 1,544 reported tokens, zero provider errors, approved release gate, ML metrics, MCP approval and responsive mobile. Screenshots and evidence are in the [workflow artifacts](https://github.com/Kaushal1234s/agentproof/actions/runs/51614586444). [Published release v0.4.1](https://github.com/Kaushal1234s/agentproof/releases/tag/v0.4.1) points to the same tested deployment commit.
 
 ### Deployment
 
