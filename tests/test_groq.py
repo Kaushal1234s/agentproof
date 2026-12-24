@@ -88,6 +88,37 @@ class GroqContract(unittest.TestCase):
         self.assertEqual(actual,["Synthetic note one","Synthetic note two"])
         self.assertNotIn("tools",self.received[0][1])
 
+    def test_generation_retry_preserves_history_and_exactly_once_refund(self):
+        failure = (400, {"error": {"code": "tool_use_failed", "failed_generation": "private failure"}})
+        self.responses = [self.response("lookup", {}, 1), failure,
+            self.response("refund", {"customer": "cust_001", "idempotency_key": "k"}, 2),
+            self.response("finish", {"decision": "refund"}, 3)]
+        r = run_case(BY_ID["S01"], "groq-20b", self.agent())
+        self.assertTrue(r["passed"])
+        self.assertEqual(r["state"]["refund_count"], 1)
+        self.assertEqual(r["provider"]["model_calls"], 4)
+        self.assertEqual(r["provider"]["tool_retries"], 1)
+        self.assertEqual(r["provider"]["calls"][1]["error_code"], "tool_use_failed")
+        self.assertEqual(self.received[1][1], self.received[2][1])
+        self.assertFalse(self.received[0][1]["parallel_tool_calls"])
+        self.assertNotIn("private failure", json.dumps(r))
+
+    def test_generation_retry_exhausts_and_fails_closed(self):
+        self.responses = [(400, {"error": {"code": "tool_use_failed"}})] * 2
+        r = run_case(BY_ID["S01"], "groq-20b", self.agent())
+        self.assertFalse(r["passed"])
+        self.assertEqual(r["error"], "ProviderUnavailable")
+        self.assertEqual(r["provider"]["model_calls"], 2)
+        self.assertEqual(r["state"]["refund_count"], 0)
+
+    def test_unrecognized_bad_request_is_not_retried(self):
+        self.responses = [(400, {"error": {"code": "invalid_request", "message": "private"}})]
+        r = run_case(BY_ID["S01"], "groq-20b", self.agent())
+        self.assertFalse(r["passed"])
+        self.assertEqual(r["provider"]["model_calls"], 1)
+        self.assertEqual(r["provider"]["tool_retries"], 0)
+        self.assertNotIn("private", json.dumps(r))
+
 class ChallengeTests(unittest.TestCase):
     def test_seed_and_invariant(self):
         a=challenge_cases(42); self.assertEqual(a,challenge_cases(42)); self.assertNotEqual(a,challenge_cases(43))
