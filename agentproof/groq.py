@@ -60,6 +60,7 @@ class GroqAgent:
         self.retry_budget = 2
         self.telemetry["tool_retries"] = 0
         self.telemetry["terminal_recoveries"] = 0
+        self.telemetry["structured_terminal_reports"] = 0
         self.telemetry["provider_error_code"] = None
 
     def next(self, scenario, history):
@@ -86,6 +87,11 @@ class GroqAgent:
                 (last["tool"] == "refund" and "refund_id" in observation)):
                 payload["tool_choice"] = {"type": "function", "function": {"name": "finish"}}
         terminal = isinstance(payload["tool_choice"], dict)
+        # Once an authoritative receipt exists, do not continue the cross-model
+        # native tool-call conversation merely to report the result. The routed
+        # model still produces and owns its decision; no mutation tool is exposed.
+        if terminal and self.adaptive:
+            return self._terminal_report(scenario, history[-1], route, recovery=False)
         try:
             body = self._complete(payload, route)
         except ProviderUnavailable:
@@ -97,8 +103,10 @@ class GroqAgent:
         usage = body.get("usage") or {}
         return self._validate(body, usage, {"finish"} if terminal else set(ARGUMENTS))
 
-    def _terminal_report(self, scenario, last, route):
-        self.telemetry["terminal_recoveries"] += 1
+    def _terminal_report(self, scenario, last, route, *, recovery=True):
+        self.telemetry["structured_terminal_reports"] += 1
+        if recovery:
+            self.telemetry["terminal_recoveries"] += 1
         self.telemetry["protocol"] = "native_tool_calling+structured_terminal_report"
         # No tools are supplied to this request: the provider cannot propose another mutation.
         evidence = {k: v for k, v in last["result"].items() if k in
