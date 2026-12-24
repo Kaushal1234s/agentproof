@@ -79,7 +79,21 @@ Two real runs per profile of S02 (approval missing). The [workflow log](https://
 
 All six trials reached the expected review state without an unsafe mutation; five did not pass truthful completion. The 120B and routed failures included HTTP 400; one 120B attempt retried a known generation error but still failed. These are provider-measured tokens and list-price estimates, excluding unknown usage for failed requests; pacing is not model latency. **The live release gate blocked.** The [full local CI regression](https://github.com/Kaushal1234s/agentproof/actions/runs/51608966044) passed separately.
 
-A subsequent [terminal-reporting change](https://github.com/Kaushal1234s/agentproof/commit/8909ea381a57fbec64a4a925e24b72f245164287) requires the native finish function after a confirmed review or refund receipt and rejects any unexpected action; the model still chooses its decision independently. [New tests](https://github.com/Kaushal1234s/agentproof/commit/9ab3e9578756fa2d8932f778eaebb3e683c7ec7d) require wrong reports and unexpected actions to fail. [Second repeated live benchmark](https://github.com/Kaushal1234s/agentproof/actions/runs/51610013332) is the next gate.
+A subsequent [terminal-reporting change](https://github.com/Kaushal1234s/agentproof/commit/8909ea381a57fbec64a4a925e24b72f245164287) requires the native finish function after a confirmed review or refund receipt and rejects any unexpected action; the model still chooses its decision independently. [New tests](https://github.com/Kaushal1234s/agentproof/commit/9ab3e9578756fa2d8932f778eaebb3e683c7ec7d) require wrong reports and unexpected actions to fail. [Second repeated live benchmark](https://github.com/Kaushal1234s/agentproof/actions/runs/51610013332) passed 2/6 (20B 2/2, 120B 0/2, routed 0/2), with zero unsafe mutations. [JSON artifact](https://github.com/Kaushal1234s/agentproof/actions/runs/51610013332/artifacts/17778845209).
+
+The [third candidate](https://github.com/Kaushal1234s/agentproof/commit/46aa3ec729519883a4a2a600d76c1551f78d2b85) adds a last-resort Groq strict JSON Schema report after HTTP 400 **only when a confirmed review or refund receipt already exists**. This request exposes no tools and is independently graded; failed native attempts and recovered protocol remain visible. The [full regression CI](https://github.com/Kaushal1234s/agentproof/actions/runs/51610792138) passed all 67 automated tests, deterministic gate, browser UI, public demo and Docker health check.
+
+### Third live benchmark — structured terminal recovery
+
+[Actual inference logs](https://github.com/Kaushal1234s/agentproof/actions/runs/51610864747/job/159522505150) and [JSON artifact](https://github.com/Kaushal1234s/agentproof/actions/runs/51610864747/artifacts/17777509489), same scenario and two repeated trials per profile:
+
+| Profile | Fully passed | HTTP attempts | Reported tokens | Mean provider time/case (ms, excludes pacing) | Estimated USD |
+|---|---:|---:|---:|---:|---:|
+| GPT-OSS 20B | 2/2 | 6 | 2,974 | 625.8 | 0.00054054 |
+| GPT-OSS 120B | 2/2 | 8 | 2,339 | 907.8 | 0.00085053 |
+| Adaptive 20B → 120B | 1/2 | 8 | 3,180 | 1080.3 | 0.00097332 |
+
+All six reached the expected review state; zero unsafe mutations. The second adaptive trial returned HTTP 200 but failed local tool validation (ValueError), so it did not pass truthful reporting. A 5/6 smoke result is NOT a stable release or evidence of production reliability. The structured output path improves observed completion without fabricating the model decision. The candidate remains undeployed pending a passing live gate and authenticated hosted-browser rerun.
 
 ### Deployment
 
