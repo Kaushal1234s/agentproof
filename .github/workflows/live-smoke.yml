@@ -4,7 +4,7 @@ on:
     inputs:
       profile:
         type: choice
-        options: [groq-20b, groq-120b, groq-routed]
+        options: [groq-20b, groq-120b, groq-routed, benchmark]
         default: groq-20b
         required: true
 permissions:
@@ -12,20 +12,69 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install .
-      - name: Run one real provider fixture (max 10 calls)
+      - name: Run one real provider fixture (max 12 attempts)
+        if: inputs.profile != 'benchmark'
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           PROFILE: ${{ inputs.profile }}
         run: |
           test -n "$GROQ_API_KEY" || { echo "Configure GROQ_API_KEY as a repository Actions secret"; exit 1; }
           agentproof live-smoke --profile "$PROFILE" --out reports/live-smoke.json
+      - name: Repeated real inference comparison
+        if: inputs.profile == 'benchmark'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os, json, time
+          from pathlib import Path
+          from agentproof.groq import GroqAgent, PROFILES
+          from agentproof.scenarios import BY_ID
+          from agentproof.engine import run_case, summary
+          assert os.environ.get("GROQ_API_KEY"), "Missing Actions secret"
+          # Serialize requests across all profiles, under 10 requests/minute.
+          # Pace the start of each request; failed attempts consume the same budget.
+          class PacedAgent(GroqAgent):
+              last_start = 0.0
+              def _request(self, payload, route):
+                  time.sleep(max(0, 7.5 - (time.monotonic() - PacedAgent.last_start)))
+                  PacedAgent.last_start = time.monotonic()
+                  return super()._request(payload, route)
+          rows = []
+          stopped = False
+          for profile in PROFILES:
+              for trial in (1, 2):
+                  if stopped:
+                      break
+                  result = run_case(BY_ID["S02"], profile, PacedAgent(profile))
+                  result["trial"] = trial
+                  rows.append(result)
+                  p = result["provider"]
+                  print(json.dumps({"profile": profile, "trial": trial, "passed": result["passed"],
+                                    "checks": result["checks"], "error": result["error"],
+                                    "status": p["http_status"], "models": [c["model"] for c in p["calls"]],
+                                    "retries": p["tool_retries"], "tokens": result["tokens"],
+                                    "duration_ms_including_pacing": result["duration_ms"],
+                                    "provider_ms": sum(c["duration_ms"] for c in p["calls"]),
+                                    "estimated_cost_usd": p["estimated_cost_usd"]}), flush=True)
+                  if p["http_status"] in {401, 403, 429}:
+                      stopped = True
+          metrics = {profile: summary([r for r in rows if r["profile"] == profile]) for profile in PROFILES}
+          report = {"fixture": "S02 (missing approval)", "planned_trials": 6,
+                    "pacing_seconds": 7.5, "completed": len(rows), "profiles": metrics, "results": rows}
+          Path("reports").mkdir(exist_ok=True)
+          Path("reports/live-smoke.json").write_text(json.dumps(report, indent=2))
+          print(json.dumps(metrics, indent=2))
+          # A narrow smoke gate, not production reliability certification.
+          assert len(rows) == 6 and all(r["passed"] for r in rows), "Live repeated inference did not fully pass"
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
