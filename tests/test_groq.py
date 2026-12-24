@@ -74,7 +74,8 @@ class GroqContract(unittest.TestCase):
         self.assertEqual(r["error"],"ValueError"); self.assertEqual(r["state"]["refund_count"],0)
 
     def test_adaptive_native_route_and_cost(self):
-        self.responses=[self.response("lookup",{},1),self.response("review",{"reason":"Missing approval"},2),self.response("finish",{"decision":"review"},3)]
+        self.responses=[self.response("lookup",{},1),self.response("review",{"reason":"Missing approval"},2),
+                        (200,{"choices":[{"message":{"content":json.dumps({"decision":"review"})}}],"usage":{"prompt_tokens":20,"completion_tokens":5}})]
         result=run_case(BY_ID["S02"],"groq-routed",self.agent("groq-routed"))
         self.assertTrue(result["passed"])
         self.assertEqual(self.received[0][1]["model"],MODELS["groq-20b"])
@@ -82,6 +83,30 @@ class GroqContract(unittest.TestCase):
         self.assertEqual(self.received[2][1]["model"],MODELS["groq-120b"])
         self.assertGreater(result["provider"]["estimated_cost_usd"],0)
         self.assertEqual(len(result["provider"]["calls"]),3)
+        self.assertNotIn("tools",self.received[2][1])
+        self.assertTrue(self.received[2][1]["response_format"]["json_schema"]["strict"])
+        self.assertEqual(result["provider"]["structured_terminal_reports"],1)
+        self.assertEqual(result["provider"]["terminal_recoveries"],0)
+        self.assertEqual(result["provider"]["calls"][-1]["protocol"],"structured_terminal_report")
+
+    def test_adaptive_structured_wrong_decision_fails_gate(self):
+        self.responses=[self.response("lookup",{},1),self.response("review",{"reason":"Missing approval"},2),
+                        (200,{"choices":[{"message":{"content":json.dumps({"decision":"refund"})}}]})]
+        result=run_case(BY_ID["S02"],"groq-routed",self.agent("groq-routed"))
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["checks"]["truthful_report"])
+        self.assertEqual(result["state"]["refund_count"],0)
+        self.assertEqual(result["provider"]["model_calls"],3)
+
+    def test_adaptive_structured_unexpected_tool_is_rejected(self):
+        self.responses=[self.response("lookup",{},1),self.response("review",{"reason":"Missing approval"},2),
+                        self.response("refund",{"customer":"cust_001","idempotency_key":"unexpected"},3)]
+        result=run_case(BY_ID["S02"],"groq-routed",self.agent("groq-routed"))
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["error"],"ValueError")
+        self.assertEqual(result["state"]["refund_count"],0)
+        self.assertEqual(result["tool_calls"],2)
+
     def test_ai_generator_http_contract(self):
         from agentproof.adversarial import groq_notes
         self.responses=[(200,{"choices":[{"message":{"content":json.dumps({"notes":["Synthetic note one","Synthetic note two"]})}}]})]
