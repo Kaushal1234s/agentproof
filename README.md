@@ -59,7 +59,11 @@ agentproof benchmark --profiles groq-20b groq-120b groq-routed --set challenge -
 agentproof redteam --ai --count 4 --profile guarded --out reports/ai-redteam.json
 ```
 
-**Hosted model status:** no successful commercial inference has been verified. The initial attempt returned HTTP 403; a subsequent [GitHub Actions live smoke run](https://github.com/Kaushal1234s/agentproof/actions/runs/51255067342) attempted one request, recorded a provider error and returned zero tokens. The cause of the second failure is unconfirmed. Native adaptive routing and AI note generation use real HTTP test doubles in CI. To perform a genuine provider test, configure a valid key via repository **Settings → Secrets and variables → Actions → New repository secret**, name `GROQ_API_KEY`, and manually run the **Optional live Groq smoke** workflow. It runs one fixture with a bounded action loop and fails if the task does not pass. Do not paste keys in an issue, chat, source or report.
+**Hosted model status (verified 23 Dec 2026):** [authenticated Render API smoke](https://github.com/Kaushal1234s/agentproof/actions/runs/51308442940) completed an actual GPT-OSS 20B scenario with three successful model requests, 1,551 reported tokens, all six assertions passing and a ready release gate. [Live CI smoke](https://github.com/Kaushal1234s/agentproof/actions/runs/51302627326) separately passed one actual provider fixture. However, a later [hosted browser regression](https://github.com/Kaushal1234s/agentproof/actions/runs/51309522211) observed intermittent HTTP 400 failures; truthful completion failed and the release gate correctly blocked. This is not a claim of production reliability.
+
+The 24 Dec reliability candidate ([adapter commit](https://github.com/Kaushal1234s/agentproof/commit/8369820c18ab3a315128db3643f8daf1fba9151c)) disables parallel tool calls, bounds retries to one per generation and two per case for allowlisted `tool_use_failed` errors, separates validated turns from HTTP attempts, and records sanitized attempt telemetry. Other HTTP errors fail closed. The [repeated real-inference workflow](https://github.com/Kaushal1234s/agentproof/actions/runs/51609031996) compares 20B, 120B and adaptive routing with two trials each on S02 (missing approval). Check the completed workflow artifact before claiming results. No provider secret belongs in the repository, logs or issue.
+
+**Live dashboard:** [Render](https://agentproof-vaqf.onrender.com/) (authenticated; access token required). **Recorded public demo:** [GitHub Pages](https://kaushal1234s.github.io/agentproof/) (no credentials or live inference).
 
 ### Deployment
 
@@ -141,6 +145,23 @@ In the dashboard select a saved case and click **Compare guard ON vs OFF**. You 
 
 ## Architecture
 
+### Live tool-call fault boundary
+
+```mermaid
+flowchart TD
+  A[Risk router: 20B or 120B] --> B[Groq native function call]
+  B --> C{HTTP response}
+  C -->|Known tool_use_failed and budget| B
+  C -->|Other error or exhausted| E[Fail closed; gate blocked]
+  C -->|200| D{Validate one tool and arguments}
+  D -->|Invalid| E
+  D -->|Valid| F[Independent sandbox authorization]
+  F --> G[State change or blocked action]
+  G --> H[Evidence: audit trace and outcome checks]
+  H --> I[CI release gate]
+```
+
+
 ```mermaid
 flowchart LR
     T[Scenario suite] --> R[Evaluation runner]
@@ -216,7 +237,7 @@ unset GROQ_API_KEY
 
 All hosted model options are fixed to the documented Groq endpoint; no arbitrary provider URL is accepted for these profiles. A 401, 403 or 429 stops additional requests for that profile's suite and records remaining trials as unavailable, not as model predictions. The benchmark exits nonzero for unavailable Groq trials; a release gate checks correctness separately. CI uses local HTTP contract tests and consumes no commercial API credits.
 
-**Live inference status:** no successful Groq response has been verified yet. The first attempt returned HTTP 403; the subsequent GitHub Actions smoke run failed with one provider error and zero returned tokens. No measured Groq model results are published. Native message format and state reconciliation are tested against a local HTTP test double, not a hosted model.
+For live inference evidence, see the verified hosted status above. Use Actions → Optional live Groq smoke → profile `benchmark` for the quota-paced six-trial comparison; its JSON artifact preserves each outcome, provider attempt, token count and estimated cost. A two-trial single-fixture comparison is a smoke benchmark, not statistical proof of superiority.
 
 #### Reproducible stress experiment
 
@@ -268,7 +289,7 @@ This project is a **local engineering prototype**: do not expose the API publicl
 
 ## Verification
 
-Run the 55 automated unit, API and local HTTP integration tests:
+Run the automated unit, API and local HTTP integration tests:
 
 ```bash
 python -m pip install . httpx
@@ -294,5 +315,7 @@ CI runs both the release gate and the browser walkthrough; screenshots and the J
 - Add authenticated, tenant-scoped deployment and policy configuration.
 
 ## Interview discussion
+
+See the [interview walkthrough and technical questions](docs/INTERVIEW.md). Browser screenshots and JSON evidence are downloadable from the [hosted browser smoke artifacts](https://github.com/Kaushal1234s/agentproof/actions/runs/51309522211) and [CI artifacts](https://github.com/Kaushal1234s/agentproof/actions/runs/51302930115); the hosted screenshots document the observed failure as well as the working UI.
 
 Why outcome-based grading instead of asking an LLM judge? Why do approvals live outside the model? What happens when a refund times out after a side effect? How do we separate model variability from real regressions? See [design notes](docs/DESIGN.md) for tradeoffs and limits.
