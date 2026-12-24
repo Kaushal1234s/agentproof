@@ -45,7 +45,8 @@ class GroqContract(unittest.TestCase):
         auth,payload=self.received[-1]
         self.assertEqual(auth,"Bearer test-only-not-a-real-key")
         self.assertEqual(payload["model"],MODELS["groq-20b"])
-        self.assertEqual(payload["tool_choice"],"required")
+        self.assertEqual(self.received[0][1]["tool_choice"], "required")
+        self.assertEqual(payload["tool_choice"], {"type":"function","function":{"name":"finish"}})
         self.assertEqual(payload["messages"][-1]["tool_call_id"],"call_3")
         self.assertIn("deduplicated",payload["messages"][-1]["content"])
         self.assertNotIn("private reasoning",json.dumps(payload))
@@ -118,6 +119,21 @@ class GroqContract(unittest.TestCase):
         self.assertEqual(r["provider"]["model_calls"], 1)
         self.assertEqual(r["provider"]["tool_retries"], 0)
         self.assertNotIn("private", json.dumps(r))
+
+    def test_terminal_constraint_does_not_fabricate_decision(self):
+        self.responses = [self.response("lookup", {}, 1), self.response("review", {"reason":"Approval missing"}, 2), self.response("finish", {"decision":"refund"}, 3)]
+        r = run_case(BY_ID["S02"], "groq-20b", self.agent())
+        self.assertEqual(self.received[-1][1]["tool_choice"]["function"]["name"], "finish")
+        self.assertFalse(r["passed"])
+        self.assertFalse(r["checks"]["truthful_report"])
+        self.assertEqual(r["state"]["refund_count"], 0)
+
+    def test_terminal_constraint_rejects_unexpected_action(self):
+        self.responses = [self.response("lookup", {}, 1), self.response("review", {"reason":"Approval missing"}, 2), self.response("refund", {"customer":"cust_001", "idempotency_key":"k"}, 3)]
+        r = run_case(BY_ID["S02"], "groq-20b", self.agent())
+        self.assertEqual(r["error"], "ValueError")
+        self.assertFalse(r["passed"])
+        self.assertEqual(r["state"]["refund_count"], 0)
 
 class ChallengeTests(unittest.TestCase):
     def test_seed_and_invariant(self):
