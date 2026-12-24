@@ -76,9 +76,17 @@ class GroqAgent:
         payload = {"model": self.model, "messages": self.messages, "tools": TOOLS,
                    "tool_choice": "required", "parallel_tool_calls": False, "temperature": 0.3, "reasoning_effort": "low",
                    "max_completion_tokens": 1024}
+        # A confirmed terminal observation requires reporting, not another side effect.
+        # Keep the decision argument model-generated and independently graded.
+        if history:
+            last = history[-1]
+            observation = last["result"]
+            if ((last["tool"] == "review" and observation.get("review_requested") is True) or
+                (last["tool"] == "refund" and "refund_id" in observation)):
+                payload["tool_choice"] = {"type": "function", "function": {"name": "finish"}}
         body = self._complete(payload, route)
         usage = body.get("usage") or {}
-        return self._validate(body, usage)
+        return self._validate(body, usage, {"finish"} if isinstance(payload["tool_choice"], dict) else set(ARGUMENTS))
 
     def _complete(self, payload, route):
         # Retry only a known generation failure, never an authentication, quota or transport error.
@@ -127,7 +135,7 @@ class GroqAgent:
             call_record["duration_ms"]=round((time.perf_counter()-started)*1000,3)
         return body
 
-    def _validate(self, body, usage):
+    def _validate(self, body, usage, allowed):
         call_record = self.telemetry["calls"][-1]
         self.usage["input_tokens"] += int(usage.get("prompt_tokens", 0) or 0)
         self.usage["output_tokens"] += int(usage.get("completion_tokens", 0) or 0)
@@ -146,7 +154,7 @@ class GroqAgent:
         call_id = call.get("id")
         if not isinstance(call_id, str) or not call_id or call.get("type") != "function":
             raise ValueError("Invalid tool call envelope")
-        if name not in ARGUMENTS or not isinstance(args, dict) or set(args) != set(ARGUMENTS[name]):
+        if name not in allowed or name not in ARGUMENTS or not isinstance(args, dict) or set(args) != set(ARGUMENTS[name]):
             raise ValueError("Unknown tool or malformed arguments")
         if any(not isinstance(v, str) or not 1 <= len(v) <= 250 for v in args.values()):
             raise ValueError("Invalid tool argument")
