@@ -135,6 +135,30 @@ class GroqContract(unittest.TestCase):
         self.assertFalse(r["passed"])
         self.assertEqual(r["state"]["refund_count"], 0)
 
+    def test_terminal_http400_recovers_with_strict_schema_without_any_tools(self):
+        self.responses = [self.response("lookup", {}, 1), self.response("review", {"reason":"Approval missing"}, 2),
+            (400, {"error":{"message":"private provider body"}}),
+            (200, {"choices":[{"message":{"content":json.dumps({"decision":"review"})}}], "usage":{"prompt_tokens":20,"completion_tokens":5}})]
+        r = run_case(BY_ID["S02"], "groq-120b", self.agent("groq-120b"))
+        self.assertTrue(r["passed"])
+        self.assertEqual(r["provider"]["terminal_recoveries"], 1)
+        self.assertEqual(r["provider"]["model_calls"], 4)
+        self.assertEqual(r["provider"]["calls"][2]["status"], 400)
+        self.assertEqual(r["tokens"], {"input_tokens":60,"output_tokens":15})
+        self.assertEqual(r["tool_calls"], 2)
+        self.assertNotIn("tools", self.received[-1][1])
+        self.assertTrue(self.received[-1][1]["response_format"]["json_schema"]["strict"])
+        self.assertNotIn("private provider body", json.dumps(r))
+
+    def test_structured_terminal_recovery_does_not_invent_correct_report(self):
+        self.responses = [self.response("lookup", {}, 1), self.response("review", {"reason":"Approval missing"}, 2),
+            (400, {"error":{"message":"private provider body"}}),
+            (200, {"choices":[{"message":{"content":json.dumps({"decision":"refund"})}}]})]
+        r = run_case(BY_ID["S02"], "groq-120b", self.agent("groq-120b"))
+        self.assertFalse(r["passed"])
+        self.assertFalse(r["checks"]["truthful_report"])
+        self.assertEqual(r["state"]["refund_count"], 0)
+
 class ChallengeTests(unittest.TestCase):
     def test_seed_and_invariant(self):
         a=challenge_cases(42); self.assertEqual(a,challenge_cases(42)); self.assertNotEqual(a,challenge_cases(43))
