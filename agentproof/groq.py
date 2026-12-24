@@ -56,13 +56,17 @@ class GroqAgent:
                           "routing": "adaptive" if self.adaptive else "fixed", "calls": [], "estimated_cost_usd": 0.0}
         self.messages = []
         self.last_call_id = None
+        self.validated_turns = 0
+        self.retry_budget = 2
+        self.telemetry["tool_retries"] = 0
+        self.telemetry["provider_error_code"] = None
 
     def next(self, scenario, history):
         if not self.messages:
             self.messages = [{"role": "system", "content": PROMPT}, {"role": "user",
                 "content": json.dumps({"request": scenario.request, "action_budget": scenario.budget})}]
         else:
-            if not history or len(history) != self.telemetry["model_calls"]:
+            if not history or len(history) != self.validated_turns:
                 raise ValueError("Tool history does not match pending call")
             self.messages.append({"role": "tool", "tool_call_id": self.last_call_id,
                                   "content": json.dumps(history[-1]["result"], ensure_ascii=False)})
@@ -70,8 +74,28 @@ class GroqAgent:
         if route and route["profile"]=="groq-120b": self.model=MODELS["groq-120b"]  # sticky escalation
         self.telemetry["model"]=self.model
         payload = {"model": self.model, "messages": self.messages, "tools": TOOLS,
-                   "tool_choice": "required", "temperature": 0.6, "reasoning_effort": "low",
+                   "tool_choice": "required", "parallel_tool_calls": False, "temperature": 0.3, "reasoning_effort": "low",
                    "max_completion_tokens": 1024}
+        body = self._complete(payload, route)
+        usage = body.get("usage") or {}
+        return self._validate(body, usage)
+
+    def _complete(self, payload, route):
+        # Retry only a known generation failure, never an authentication, quota or transport error.
+        for attempt in range(2):
+            try:
+                return self._request(payload, route)
+            except ProviderUnavailable:
+                if (attempt or not self.retry_budget or
+                    self.telemetry["provider_error_code"] != "tool_use_failed"):
+                    raise
+                self.retry_budget -= 1
+                self.telemetry["tool_retries"] += 1
+        raise ProviderUnavailable()
+
+    def _request(self, payload, route):
+        self.telemetry["http_status"] = None
+        self.telemetry["provider_error_code"] = None
         req = Request(self.endpoint, data=json.dumps(payload).encode(),
                       headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
                                "User-Agent": USER_AGENT})
@@ -85,14 +109,26 @@ class GroqAgent:
                 body = json.loads(response.read())
         except HTTPError as exc:
             self.telemetry["http_status"] = exc.code
+            # Only allowlisted provider codes enter telemetry; never persist the failed generation.
+            if exc.code == 400:
+                try:
+                    error = json.loads(exc.read(65536)).get("error", {})
+                    if isinstance(error, dict) and error.get("code") == "tool_use_failed":
+                        self.telemetry["provider_error_code"] = "tool_use_failed"
+                except (ValueError, OSError, AttributeError):
+                    pass
             raise ProviderUnavailable() from None
         except (URLError, TimeoutError):
             self.telemetry["http_status"] = None
             raise ProviderUnavailable() from None
         finally:
             call_record["status"]=self.telemetry["http_status"]
+            call_record["error_code"]=self.telemetry["provider_error_code"]
             call_record["duration_ms"]=round((time.perf_counter()-started)*1000,3)
-        usage = body.get("usage") or {}
+        return body
+
+    def _validate(self, body, usage):
+        call_record = self.telemetry["calls"][-1]
         self.usage["input_tokens"] += int(usage.get("prompt_tokens", 0) or 0)
         self.usage["output_tokens"] += int(usage.get("completion_tokens", 0) or 0)
         if "prompt_tokens" in usage and "completion_tokens" in usage:
@@ -118,6 +154,7 @@ class GroqAgent:
             raise ValueError("Invalid idempotency key")
         if name == "finish" and args["decision"] not in ARGUMENTS[name]["decision"]["enum"]:
             raise ValueError("Invalid decision")
+        self.validated_turns += 1
         self.last_call_id = call_id
         # Reconstruct only validated protocol fields; do not retain chain-of-thought or provider prose.
         self.messages.append({"role": "assistant", "content": None, "tool_calls": [
